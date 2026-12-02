@@ -197,7 +197,8 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 
 /* ---------- Reception login ---------- */
 .login { position: relative; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; overflow: hidden; background: var(--brand-deep); }
-.login-bg { object-fit: cover; object-position: center 40%; }
+/* The photo is small, so a light blur and slight zoom hide upscaling and keep the card the focus */
+.login-bg { object-fit: cover; object-position: center 35%; filter: blur(2px); transform: scale(1.06); }
 .login-shade { position: absolute; inset: 0; background: linear-gradient(135deg, rgba(14, 71, 87, .92) 0%, rgba(23, 101, 122, .72) 55%, rgba(14, 71, 87, .86) 100%); }
 .login-inner { position: relative; width: 100%; max-width: 440px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .login-card { width: 100%; background: rgba(255, 255, 255, .97); color: #10303a; border-radius: 24px; padding: 28px 26px 26px; box-shadow: 0 24px 60px rgba(0, 0, 0, .35); border-top: 5px solid var(--leaf); }
