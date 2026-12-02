@@ -10,10 +10,25 @@ export interface Db {
   tx<T>(fn: (db: Db) => Promise<T>): Promise<T>;
 }
 
+/**
+ * Supabase's connection strings end in "?sslmode=require&supa=...". Left in, `sslmode=require` makes
+ * the driver check the certificate chain, which fails for Supabase's pooler ("self-signed certificate
+ * in certificate chain"). We set SSL ourselves, so drop those parameters.
+ */
+export function cleanConnectionString(url: string): string {
+  try {
+    const u = new URL(url);
+    for (const k of ["sslmode", "supa", "sslcert", "sslkey", "sslrootcert", "pgbouncer"]) u.searchParams.delete(k);
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 /** Connection pool for Supabase. Kept small: serverless servers each open their own. */
 export function createPgPoolDb(connectionString: string): Db {
   const pool = new Pool({
-    connectionString,
+    connectionString: cleanConnectionString(connectionString),
     max: Number(process.env.DATABASE_POOL_MAX ?? 3),
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 8_000,

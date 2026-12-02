@@ -262,3 +262,12 @@ describe("postgres database rules", () => {
     expect(rows.every((r) => r.relrowsecurity)).toBe(true);
   });
 });
+
+describe("Supabase connection strings", () => {
+  it("drops the ssl parameters that make the driver reject the pooler certificate", async () => {
+    const { cleanConnectionString } = await import("@/lib/repo/postgres");
+    const url = "postgres://postgres.abc:pw%40x@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x&application_name=app";
+    expect(cleanConnectionString(url)).toBe("postgres://postgres.abc:pw%40x@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?application_name=app");
+    expect(cleanConnectionString("not a url")).toBe("not a url");
+  });
+});

@@ -4,11 +4,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL;
-if (!url) {
-  console.error("Set DATABASE_URL to the Supabase connection string first.");
+// Reads DATABASE_URL, or POSTGRES_URL (what Vercel's Supabase integration sets). `vercel env pull .env.local`
+// puts it in .env.local, which this script loads.
+const raw = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+if (!raw) {
+  console.error("No connection string found. Set DATABASE_URL, or run `vercel env pull .env.local` first.");
   process.exit(1);
 }
+// Same clean-up as the app: sslmode=require would make the driver reject Supabase's pooler certificate.
+const url = (() => {
+  try {
+    const u = new URL(raw);
+    for (const k of ["sslmode", "supa", "sslcert", "sslkey", "sslrootcert", "pgbouncer"]) u.searchParams.delete(k);
+    return u.toString();
+  } catch {
+    return raw;
+  }
+})();
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "supabase", "migrations");
 const client = new pg.Client({ connectionString: url, ssl: process.env.DATABASE_SSL === "off" ? false : { rejectUnauthorized: false } });

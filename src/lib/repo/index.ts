@@ -14,8 +14,9 @@ export function getRepository(): Repository {
   const mode = process.env.DATA_MODE ?? "memory";
 
   if (mode === "supabase") {
-    const url = process.env.DATABASE_URL;
-    if (!url) throw new Error("DATA_MODE=supabase needs DATABASE_URL (the Supabase connection string).");
+    // DATABASE_URL, or POSTGRES_URL, which Vercel's Supabase integration sets by itself.
+    const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    if (!url) throw new Error("DATA_MODE=supabase needs DATABASE_URL (or POSTGRES_URL): the Supabase connection string.");
     return (g.__repo = new PostgresRepository(createPgPoolDb(url)));
   }
   if (mode !== "memory") throw new Error(`Unknown DATA_MODE "${mode}". Use "supabase" or "memory".`);
