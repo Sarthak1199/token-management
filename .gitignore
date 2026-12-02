@@ -1,0 +1,10 @@
+node_modules
+.next
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+.claude/
+# local preview of the clinic photo, not committed until its use is cleared
+greenpark*.jpg

@@ -1,0 +1,66 @@
+{
+  "_note": "Clinic hours. Day 0 = Monday. Sunday closed. Editable later in the staff UI.",
+  "placeholder": false,
+  "slots": [
+    {
+      "day": 0,
+      "opens": "11:00",
+      "closes": "13:30"
+    },
+    {
+      "day": 0,
+      "opens": "16:00",
+      "closes": "19:30"
+    },
+    {
+      "day": 1,
+      "opens": "11:00",
+      "closes": "13:30"
+    },
+    {
+      "day": 1,
+      "opens": "16:00",
+      "closes": "19:30"
+    },
+    {
+      "day": 2,
+      "opens": "11:00",
+      "closes": "13:30"
+    },
+    {
+      "day": 2,
+      "opens": "16:00",
+      "closes": "19:30"
+    },
+    {
+      "day": 3,
+      "opens": "11:00",
+      "closes": "13:30"
+    },
+    {
+      "day": 3,
+      "opens": "16:00",
+      "closes": "19:30"
+    },
+    {
+      "day": 4,
+      "opens": "11:00",
+      "closes": "13:30"
+    },
+    {
+      "day": 4,
+      "opens": "16:00",
+      "closes": "19:30"
+    },
+    {
+      "day": 5,
+      "opens": "11:00",
+      "closes": "13:30"
+    },
+    {
+      "day": 5,
+      "opens": "16:00",
+      "closes": "19:30"
+    }
+  ]
+}
