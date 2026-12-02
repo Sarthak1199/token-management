@@ -5,8 +5,8 @@ One Vercel project serves both screens: customer at `/`, reception at `/clinic`.
 ## 1. Database (Supabase)
 
 1. Create a project at supabase.com. Choose the **Mumbai (ap-south-1)** region, and set a database password.
-2. Project, **Connect**, **Transaction pooler**: copy the connection string (port **6543**) and put your password in it. This is `DATABASE_URL`.
-3. From this project folder, create the tables once:
+2. If you connected Supabase through Vercel's integration, `POSTGRES_URL` is already set on the project and the app uses it; nothing to copy. Otherwise: Project, **Connect**, **Transaction pooler**, copy the string (port **6543**) with your password in it, and set it as `DATABASE_URL`. (Vercel marks these values as Sensitive and never shows them again, so keep your own copy if you need to run `npm run migrate` by hand.)
+3. The tables are created automatically on every production deploy (`scripts/build.mjs` runs the migrations first, and stops the deploy if they fail). To create them by hand instead, from this project folder:
    ```bash
    DATABASE_URL="postgresql://postgres.xxxx:PASSWORD@aws-0-ap-south-1.pooler.supabase.com:6543/postgres" npm run migrate
    ```
@@ -19,7 +19,7 @@ Project, Settings, Environment Variables (Production). Make secrets with `openss
 | Name | Value |
 |---|---|
 | `DATA_MODE` | `supabase` |
-| `DATABASE_URL` | the string from step 1 |
+| `DATABASE_URL` | only if `POSTGRES_URL` is not already set by the Supabase integration |
 | `TOKEN_COOKIE_SECRET` | random, 16+ characters |
 | `STAFF_SESSION_SECRET` | a different random, 16+ characters |
 | `STAFF_USERNAME` | the reception login ID |
