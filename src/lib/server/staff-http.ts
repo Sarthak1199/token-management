@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { getRepository } from "../repo/memory";
+import { getRepository } from "../repo";
 import type { Repository } from "../repo/types";
 import { serverNow } from "./clock";
 import { devNowFrom, noStore } from "./http";

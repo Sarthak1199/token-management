@@ -24,25 +24,22 @@ export type Resolved = {
  * stays running, so reception can finish the queue after closing time.
  */
 export async function resolveNow(repo: Repository, now: number): Promise<Resolved> {
-  const [settings, slots] = await Promise.all([repo.getSettings(), repo.getSlots()]);
+  const { settings, slots } = await repo.getConfig();
 
-  let overrun: Session | null = null;
-  const ended = sessionsOnDate(slots, istParts(now).date)
+  // One read for everything that happened today; sessions and queues are worked out from it.
+  const today = istParts(now).date;
+  let todays = await repo.listTokensForDate(today);
+
+  // A session past its closing time that still has patients stays running, so the queue can be finished.
+  const ended = sessionsOnDate(slots, today)
     .filter((s) => s.closesAt <= now)
     .sort((a, b) => b.closesAt - a.closesAt);
-  for (const s of ended) {
-    if ((await repo.listTokens(s.id)).some((t) => PENDING.includes(t.status))) {
-      overrun = s;
-      break;
-    }
-  }
+  const overrun = ended.find((s) => todays.some((t) => t.sessionId === s.id && PENDING.includes(t.status))) ?? null;
 
   const result = deriveBookingState({ now, slots, settings, overrun });
-  let queue: Token[] = [];
   const session = result.active ? result.session : null;
-  if (session) {
-    await repo.ensureSession(session, now);
-    queue = await repo.listTokens(session.id);
-  }
+  // The in-memory demo seeds sample patients the first time a session is looked at.
+  if (session && (await repo.ensureSession(session, now))) todays = await repo.listTokensForDate(today);
+  const queue = session ? todays.filter((t) => t.sessionId === session.id) : [];
   return { result, settings, slots, session, queue };
 }

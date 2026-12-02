@@ -3,7 +3,7 @@ import { displayPhone } from "../domain/patient";
 import { etaFromMinutes, minutesAheadOf, remainingQueueMinutes, tokensAhead, waitingList } from "../domain/wait";
 import { addDays, istParts, MS } from "../time";
 import { VISIT_TYPES, type BookingState, type ClinicSettings, type Gender, type Slot, type TokenStatus, type VisitType } from "../domain/types";
-import type { Repository, Token } from "../repo/types";
+import { QueueMovedError, type Repository, type Token } from "../repo/types";
 import { customerUrl } from "./qr";
 import { resolveNow } from "./session";
 
@@ -53,8 +53,18 @@ export async function buildStaffState(repo: Repository, now: number): Promise<St
   const { result, settings, slots, session, queue } = await resolveNow(repo, now);
   const live = queue.filter((t) => t.status === "serving" || t.status === "waiting" || t.status === "held");
 
-  const row = async (t: Token): Promise<StaffRow> => {
-    const p = await repo.getById(t.patientId);
+  const servingTok = live.find((t) => t.status === "serving");
+  const waiting = waitingList(queue);
+  const held = live.filter((t) => t.status === "held").sort((a, b) => a.tokenNo - b.tokenNo);
+  const pending = [...held, ...waiting];
+  const shown = pending.slice(0, MAX_QUEUE_ROWS);
+
+  // One database read for every patient on screen, not one per row.
+  const wanted = [...new Set([servingTok, waiting[0], ...shown].filter((t): t is Token => !!t).map((t) => t.patientId))];
+  const people = new Map((await repo.getPatients(wanted)).map((p) => [p.id, p]));
+
+  const row = (t: Token): StaffRow => {
+    const p = people.get(t.patientId);
     let estAtMs: number | null = null;
     let estInMin: number | null = null;
     if (t.status === "waiting" && session) {
@@ -79,12 +89,6 @@ export async function buildStaffState(repo: Repository, now: number): Promise<St
     };
   };
 
-  const servingTok = live.find((t) => t.status === "serving");
-  const waiting = waitingList(queue);
-  const held = live.filter((t) => t.status === "held").sort((a, b) => a.tokenNo - b.tokenNo);
-  const pending = [...held, ...waiting];
-  const shown = pending.slice(0, MAX_QUEUE_ROWS);
-
   const window = result.window;
   return {
     serverNow: now,
@@ -92,8 +96,8 @@ export async function buildStaffState(repo: Repository, now: number): Promise<St
     systemOn: settings.systemOn,
     canBook: result.canBook,
     active: result.active,
-    serving: servingTok ? await row(servingTok) : null,
-    nextUp: waiting[0] ? await row(waiting[0]) : null,
+    serving: servingTok ? row(servingTok) : null,
+    nextUp: waiting[0] ? row(waiting[0]) : null,
     summary: {
       waiting: waiting.length,
       held: held.length,
@@ -103,7 +107,7 @@ export async function buildStaffState(repo: Repository, now: number): Promise<St
       clinicClosesAt: session?.closesAt ?? null,
       clinicOpensAt: session?.opensAt ?? null,
     },
-    queue: await Promise.all(shown.map(row)),
+    queue: shown.map(row),
     settings: {
       bookingOpenLeadMin: settings.bookingOpenLeadMin,
       bookingStopLeadMin: settings.bookingStopLeadMin,
@@ -132,30 +136,30 @@ async function tokenInSession(repo: Repository, tokenId: string, now: number) {
   return t;
 }
 
-/**
- * The screen says which patient it saw being served. If the queue has moved on since (a second
- * device, a double tap), refuse, so nobody is skipped by accident.
- */
-async function expectServing(repo: Repository, sessionId: string, expected: string | null | undefined) {
-  if (expected === undefined) return; // caller did not say; no check
-  const serving = (await repo.listTokens(sessionId)).find((t) => t.status === "serving");
-  if ((serving?.id ?? null) !== expected) throw new StaffError("stale", "The queue has just changed. Please look at the screen and try again.", 409);
-}
+/** The repository checks "is this still the patient the screen saw?" inside its locked step. */
+const staleQueue = () => new StaffError("stale", "The queue has just changed. Please look at the screen and try again.", 409);
 
 export const servingGuardSchema = z.object({ servingId: z.string().nullable().optional() });
 
 /** Done, call next. Before the clinic opens, the first call starts the session. */
 export async function callNext(repo: Repository, now: number, expectedServingId?: string | null) {
   const session = await activeSession(repo, now);
-  await expectServing(repo, session.id, expectedServingId);
-  const t = await repo.callNext(session.id, now);
-  return { serving: t?.tokenNo ?? null };
+  try {
+    const t = await repo.callNext(session.id, now, expectedServingId);
+    return { serving: t?.tokenNo ?? null };
+  } catch (e) {
+    throw e instanceof QueueMovedError ? staleQueue() : e;
+  }
 }
 
 export async function holdServing(repo: Repository, now: number, expectedServingId?: string | null) {
   const session = await activeSession(repo, now);
-  await expectServing(repo, session.id, expectedServingId);
-  const t = await repo.holdServing(session.id, now);
+  let t;
+  try {
+    t = await repo.holdServing(session.id, now, expectedServingId);
+  } catch (e) {
+    throw e instanceof QueueMovedError ? staleQueue() : e;
+  }
   if (!t) throw new StaffError("nobody_serving", "No one is being served right now.", 409);
   return { held: t.tokenNo };
 }
@@ -270,9 +274,9 @@ export async function buildConsulted(repo: Repository, q: z.infer<typeof consult
   const { from, to } = resolveRange(q, now);
   const all = (await repo.listConsulted(from, to)).sort((a, b) => (b.token.completedAt ?? 0) - (a.token.completedAt ?? 0));
   const shown = all.slice(0, MAX_ROWS);
-  const rows = await Promise.all(
-    shown.map(async ({ token: t, visitDate }): Promise<ConsultedRow> => {
-      const p = await repo.getById(t.patientId);
+  const people = new Map((await repo.getPatients([...new Set(shown.map((r) => r.token.patientId))])).map((p) => [p.id, p]));
+  const rows = shown.map(({ token: t, visitDate }): ConsultedRow => {
+      const p = people.get(t.patientId);
       return {
         tokenId: t.id,
         tokenNo: t.tokenNo,
@@ -288,7 +292,6 @@ export async function buildConsulted(repo: Repository, q: z.infer<typeof consult
         completedAt: t.completedAt,
         minutes: t.calledAt && t.completedAt ? Math.max(1, Math.round((t.completedAt - t.calledAt) / MS.MIN)) : null,
       };
-    }),
-  );
+  });
   return { from, to, total: all.length, truncated: all.length > MAX_ROWS, rows };
 }

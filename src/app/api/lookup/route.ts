@@ -2,7 +2,7 @@ import { z } from "zod";
 import { lookupPhone } from "@/lib/server/booking";
 import { devNowFrom, ipFrom, json } from "@/lib/server/http";
 import { serverNow } from "@/lib/server/clock";
-import { getRepository } from "@/lib/repo/memory";
+import { getRepository } from "@/lib/repo";
 
 export const dynamic = "force-dynamic";
 

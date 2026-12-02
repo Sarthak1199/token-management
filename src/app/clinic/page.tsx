@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import ClinicApp from "@/components/ClinicApp";
 import { Footer } from "@/components/StaticSections";
-import { getRepository } from "@/lib/repo/memory";
+import { getRepository } from "@/lib/repo";
 import { serverNow } from "@/lib/server/clock";
 import { buildStaffState } from "@/lib/server/staff";
 import { staffLoggedIn } from "@/lib/server/staff-page";

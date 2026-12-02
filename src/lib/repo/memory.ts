@@ -2,7 +2,7 @@ import timings from "../../../config/timings.json";
 import { addDays, istParts, istToEpoch } from "../time";
 import { generatePatientCode } from "../domain/patient";
 import { DEFAULT_SETTINGS, type ClinicSettings, type Slot, type TokenStatus, type VisitType } from "../domain/types";
-import type { ConsultedRecord, IssueGuard, IssueResult, Patient, PatientInput, Repository, Token } from "./types";
+import { QueueMovedError, type ConsultedRecord, type IssueGuard, type IssueResult, type Patient, type PatientInput, type Repository, type Token } from "./types";
 import type { Session } from "../domain/types";
 
 export function slotsFromConfig(): Slot[] {
@@ -74,15 +74,13 @@ export class MemoryRepository implements Repository {
   }
 
   // Settings
-  async getSettings() {
-    return { ...this.settings };
+  async getConfig() {
+    return { settings: { ...this.settings }, slots: this.slots.map((s) => ({ ...s })) };
   }
+  async ping() {}
   async updateSettings(patch: Partial<ClinicSettings>) {
     this.settings = { ...this.settings, ...patch };
     return { ...this.settings };
-  }
-  async getSlots() {
-    return this.slots.map((s) => ({ ...s }));
   }
   async setSlots(slots: Slot[]) {
     this.slots = slots.map((s) => ({ ...s }));
@@ -94,6 +92,9 @@ export class MemoryRepository implements Repository {
   }
   async getById(id: string) {
     return this.patients.get(id) ?? null;
+  }
+  async getPatients(ids: string[]) {
+    return ids.map((id) => this.patients.get(id)).filter((p): p is Patient => !!p).map((p) => ({ ...p }));
   }
   async upsertByPhone(phoneE164: string, input: PatientInput, now: number) {
     const existing = await this.findByPhone(phoneE164);
@@ -143,9 +144,9 @@ export class MemoryRepository implements Repository {
 
   async ensureSession(session: Session, now: number) {
     this.seedHistory(now);
-    if (this.sessions.has(session.id)) return;
+    if (this.sessions.has(session.id)) return false;
     this.sessions.set(session.id, { session, lastToken: 0 });
-    if (!this.seedSample) return;
+    if (!this.seedSample) return true;
     // A short demo queue, so a fresh session is not already nearly full.
     SAMPLE_NAMES.slice(0, 5).forEach(([name, age, gender], i) => {
       const phone = `+9170000000${String(10 + i).padStart(2, "0")}`;
@@ -156,6 +157,7 @@ export class MemoryRepository implements Repository {
       t.visitType = SAMPLE_TYPES[i];
     });
     if (now >= session.opensAt) await this.callNext(session.id, now);
+    return true;
   }
 
   private newToken(sessionId: string, tokenNo: number, patientId: string, now: number): Token {
@@ -176,6 +178,11 @@ export class MemoryRepository implements Repository {
     return t;
   }
 
+  async listTokensForDate(date: string) {
+    const ids = new Set([...this.sessions.values()].filter((e) => e.session.visitDate === date).map((e) => e.session.id));
+    return [...this.tokens.values()].filter((t) => ids.has(t.sessionId)).map((t) => ({ ...t }));
+  }
+
   async listTokens(sessionId: string) {
     return [...this.tokens.values()].filter((t) => t.sessionId === sessionId).map((t) => ({ ...t }));
   }
@@ -184,14 +191,15 @@ export class MemoryRepository implements Repository {
     return t ? { ...t } : null;
   }
 
-  async issueToken(sessionId: string, patientId: string, now: number, guard: IssueGuard): Promise<IssueResult> {
+  async issueToken(session: Session, patientId: string, now: number, guard: IssueGuard): Promise<IssueResult> {
     // Runs synchronously from here to the return, so two callers can never interleave.
-    const entry = this.sessions.get(sessionId);
-    if (!entry) return { ok: false, reason: "session_missing" };
+    const sessionId = session.id;
+    if (!this.sessions.has(sessionId)) this.sessions.set(sessionId, { session, lastToken: 0 });
+    const entry = this.sessions.get(sessionId)!;
     const all = [...this.tokens.values()].filter((t) => t.sessionId === sessionId);
     const active = all.find((t) => t.patientId === patientId && ["waiting", "serving", "held"].includes(t.status));
     if (active) return { ok: true, token: { ...active }, existing: true };
-    const reason = guard(all.map((t) => ({ ...t })));
+    const reason = guard();
     if (reason) return { ok: false, reason };
     entry.lastToken += 1;
     const t = this.newToken(sessionId, entry.lastToken, patientId, now);
@@ -218,9 +226,10 @@ export class MemoryRepository implements Repository {
     return { ...t };
   }
 
-  async callNext(sessionId: string, now: number) {
+  async callNext(sessionId: string, now: number, expectedServingId?: string | null) {
     const list = [...this.tokens.values()].filter((t) => t.sessionId === sessionId);
     const serving = list.find((t) => t.status === "serving");
+    if (expectedServingId !== undefined && (serving?.id ?? null) !== expectedServingId) throw new QueueMovedError();
     if (serving) {
       serving.status = "done";
       serving.completedAt = now;
@@ -253,8 +262,9 @@ export class MemoryRepository implements Repository {
     return next;
   }
 
-  async holdServing(sessionId: string, now: number) {
+  async holdServing(sessionId: string, now: number, expectedServingId?: string | null) {
     const serving = [...this.tokens.values()].find((t) => t.sessionId === sessionId && t.status === "serving");
+    if (expectedServingId !== undefined && (serving?.id ?? null) !== expectedServingId) throw new QueueMovedError();
     if (!serving) return null;
     serving.status = "held";
     this.startNext(sessionId, now);
@@ -281,22 +291,4 @@ export class MemoryRepository implements Repository {
     if (wasServing) this.startNext(t.sessionId, now);
     return { ...t };
   }
-}
-
-const g = globalThis as unknown as { __repo?: Repository; __warned?: boolean };
-
-/** Tests only: start from a clean repository. */
-export function resetRepository() {
-  g.__repo = undefined;
-}
-
-/** One shared instance, so Next dev hot reloads do not wipe the queue. */
-export function getRepository(): Repository {
-  const mode = process.env.DATA_MODE ?? "memory";
-  if (mode !== "memory") throw new Error(`DATA_MODE=${mode} is not available yet (Supabase arrives in phase 5)`);
-  if (process.env.NODE_ENV === "production" && !g.__warned) {
-    g.__warned = true;
-    console.warn("[token-desk] Running with in-memory data in production: tokens are lost on every restart and are not shared between servers.");
-  }
-  return (g.__repo ??= new MemoryRepository({ sample: process.env.NODE_ENV !== "production" && process.env.DEMO_SAMPLE !== "0" }));
 }

@@ -2,7 +2,7 @@
 
 Walk-in token and queue system. Spec: `CLAUDE_CODE_PROMPT.md`.
 
-**Status:** customer view and reception view are built (memory mode). Supabase, the Google Sheet mirror and hardening are next. See `docs/API.md` for how the two screens talk.
+**Status:** customer view, reception view and the Supabase (Postgres) database are built. The Google Sheet mirror and hardening are next. Docs: `docs/SETUP.md` (deploy), `docs/DATA.md` (tables), `docs/API.md` (APIs).
 
 ## Run
 
@@ -30,7 +30,8 @@ Open `/clinic` and log in. Demo login (local memory mode only): login ID `lipy.r
 ## Layout
 
 - `src/lib/domain` pure rules: schedule, booking window, state, capacity, wait, stages, phone/patient validation
-- `src/lib/repo` repository interfaces and `MemoryRepository` (Supabase comes in phase 5)
+- `src/lib/repo` repository interface, `PostgresRepository` (production) and `MemoryRepository` (local demo)
+- `supabase/migrations` the database tables; `npm run migrate` applies them
 - `src/lib/server` booking service, public status builder, rate limit, signed token cookie
 - `src/app/api` route handlers; `src/components` patient UI
 - `config/timings.json` **placeholder** opening hours, replace with the clinic's real ones

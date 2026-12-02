@@ -8,3 +8,4 @@ next-env.d.ts
 .claude/
 # local preview of the clinic photo, not committed until its use is cleared
 greenpark*.jpg
+.vercel

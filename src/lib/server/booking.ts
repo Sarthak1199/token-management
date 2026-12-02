@@ -66,7 +66,7 @@ export async function bookToken(repo: Repository, raw: unknown, ip: string, now:
   // Bookings are closed (or there is no session). Someone who already holds a token can still get it back.
   if (!result.canBook) {
     if (!existing || !session) return closed(result.state);
-    const mine = await repo.issueToken(session.id, existing.id, now, () => result.state);
+    const mine = await repo.issueToken(session, existing.id, now, () => result.state);
     return mine.ok ? { token: mine.token, existing: true } : closed(result.state);
   }
 
@@ -91,7 +91,7 @@ export async function bookToken(repo: Repository, raw: unknown, ip: string, now:
     now,
   );
 
-  const issued = await repo.issueToken(session!.id, patient.id, now, () => {
+  const issued = await repo.issueToken(session!, patient.id, now, () => {
     // Same rules again at the moment of issuing.
     return result.canBook ? null : result.state;
   });

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { leaveQueue } from "@/lib/server/booking";
 import { devNowFrom, noStore, statusFor, tokenIdFromRequest } from "@/lib/server/http";
 import { serverNow } from "@/lib/server/clock";
-import { getRepository } from "@/lib/repo/memory";
+import { getRepository } from "@/lib/repo";
 import { REF_COOKIE } from "@/lib/server/tokenref";
 
 export const dynamic = "force-dynamic";

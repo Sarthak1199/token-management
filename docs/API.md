@@ -1,6 +1,6 @@
 # API between the customer page and reception
 
-One Next.js project, two screens, one shared server-side data store.
+One Next.js project, two screens, one shared Postgres database (Supabase). Tables are described in `docs/DATA.md`.
 
 | | Customer | Reception |
 |---|---|---|
@@ -9,7 +9,7 @@ One Next.js project, two screens, one shared server-side data store.
 | Login | none | one shared staff login, 30 day cookie `lg_staff` |
 | Sees | own token, "now serving" number, counts | names, phones, patient IDs, age, gender |
 
-Reception changes the data; the customer page picks it up on its next refresh (every 5 s). Reception refreshes every 3 s. Phase 5 adds Supabase Realtime on top, with polling as the fallback.
+Reception changes the data; the customer page picks it up on its next refresh (every 5 s). Reception refreshes every 3 s. Both use the same database, so they cannot disagree. A customer refresh costs 2 database reads (3 if they hold a token) and a reception refresh 3, however long the queue; tests enforce this.
 
 ## Two links on one Vercel project
 
@@ -28,6 +28,7 @@ All responses are `Cache-Control: no-store`. Times are epoch milliseconds, busin
 - `POST /api/lookup` `{phone}` returns `{returning, firstName}`. First name only.
 - `POST /api/book` `{phone, fullName?, age?, gender?, marketingConsent?}` returns `{ref, existing, status}` and sets the token cookie. Returning patients can send just `phone`. Only the name is required for a new patient. 409 with `code` = `before_window | day_closed | bookings_stopped | paused` when bookings are closed. The same phone twice returns the same token.
 - `POST /api/leave` leaves the queue (token from cookie or `x-token-ref`).
+- `GET /api/health` says whether the app reaches its database: `{ok, mode, dbMs}`. Nothing else is revealed.
 
 ## Staff API (login required)
 
@@ -38,7 +39,7 @@ Every route: 401 without a valid login, 403 if the request comes from another we
 | `POST /api/staff/login` `{username, password}` | Sets the 30 day cookie. Rate limited. |
 | `POST /api/staff/logout` | Clears it. |
 | `GET /api/staff/state` | Everything the reception screen shows. |
-| `POST /api/staff/queue/next` `{servingId?}` | Done, call next. Before opening, the first call starts the session. Send the token ID the screen saw being served (or `null`); if the queue has moved on, the server answers 409 `stale` so nobody is skipped. |
+| `POST /api/staff/queue/next` `{servingId?}` | Done, call next. Before opening, the first call starts the session. Send the token ID the screen saw being served (or `null`). The check runs inside the same locked database step as the change, so two presses at the same instant cannot both go through: one succeeds, the other gets 409 `stale`. |
 | `POST /api/staff/queue/hold` `{servingId?}` | Hold the token being served; the next one starts. Same `servingId` guard. |
 | `POST /api/staff/queue/recall` `{tokenId}` | Put a held token back at the front. |
 | `POST /api/staff/queue/remove` `{tokenId}` | Remove a token (the screen asks for confirmation first). |

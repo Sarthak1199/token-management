@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import timings from "../../../config/timings.json";
-import { getRepository } from "../repo/memory";
+import { getRepository } from "../repo";
 import { buildPublicStatus } from "./public-status";
 import { serverNow } from "./clock";
 import { REF_COOKIE, verifyRef } from "./tokenref";

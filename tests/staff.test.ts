@@ -1,6 +1,6 @@
 import jsQR from "jsqr";
 import { PNG } from "pngjs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GET as statusGET } from "@/app/api/status/route";
 import { POST as bookPOST } from "@/app/api/book/route";
 import { POST as loginPOST } from "@/app/api/staff/login/route";
@@ -16,7 +16,9 @@ import { PUT as settingsPUT } from "@/app/api/staff/settings/route";
 import { PUT as schedulePUT } from "@/app/api/staff/schedule/route";
 import { GET as qrGET } from "@/app/api/staff/qr/route";
 import { GET as consultedGET } from "@/app/api/staff/consulted/route";
-import { resetRepository } from "@/lib/repo/memory";
+import { setRepository } from "@/lib/repo";
+import { MemoryRepository } from "@/lib/repo/memory";
+import { createTestDatabase } from "./pg";
 import { resetRateLimits } from "@/lib/server/ratelimit";
 import { DEMO_STAFF } from "@/lib/server/staff-auth";
 
@@ -57,8 +59,22 @@ async function book(name: string, t = T) {
 }
 const pub = async (ref?: string, t = T) => (await (await call(statusGET, "GET", "/api/status", { t, headers: ref ? { "x-token-ref": ref } : {} })).json());
 
+// The whole staff API runs twice: on the in-memory demo store and on a real Postgres engine.
+let pgDb: Awaited<ReturnType<typeof createTestDatabase>>;
+beforeAll(async () => {
+  pgDb = await createTestDatabase();
+});
+afterAll(async () => {
+  await pgDb.pg.close();
+});
+
+describe.each([["memory"], ["postgres"]] as const)("reception and customer APIs on %s", (store) => {
 beforeEach(async () => {
-  resetRepository();
+  if (store === "memory") setRepository(new MemoryRepository());
+  else {
+    await pgDb.reset();
+    setRepository(pgDb.repo);
+  }
   resetRateLimits();
   cookie = await login();
 });
@@ -383,4 +399,6 @@ describe("consulted patients", () => {
       expect((await consulted(q)).status, q).toBe(422);
     }
   });
+});
+
 });
