@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ipFrom, noStore } from "@/lib/server/http";
 import { hit } from "@/lib/server/ratelimit";
-import { checkLogin, makeSession, sameOrigin, STAFF_COOKIE } from "@/lib/server/staff-auth";
+import { checkLogin, loginSetupProblem, makeSession, sameOrigin, STAFF_COOKIE } from "@/lib/server/staff-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +10,12 @@ const body = z.object({ username: z.string().max(100), password: z.string().max(
 
 export async function POST(req: Request) {
   if (!sameOrigin(req)) return NextResponse.json({ code: "forbidden", message: "This request was blocked." }, { status: 403, headers: noStore });
+  // A settings mistake is different from a wrong password, and it should say so.
+  const setup = loginSetupProblem();
+  if (setup) {
+    console.error(`[staff-login] ${setup}`);
+    return NextResponse.json({ code: "not_configured", message: setup }, { status: 503, headers: noStore });
+  }
   const b = body.safeParse(await req.json().catch(() => null));
   if (!b.success) return NextResponse.json({ code: "bad_request", message: "Enter your login ID and password." }, { status: 400, headers: noStore });
 

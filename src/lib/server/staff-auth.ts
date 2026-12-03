@@ -18,14 +18,23 @@ const isDemoAllowed = () => (process.env.DATA_MODE ?? "memory") === "memory" && 
 const MIN_PASSWORD = 10;
 
 export function staffCredentials(): { username: string; password: string } | null {
-  const username = process.env.STAFF_USERNAME;
-  const password = process.env.STAFF_PASSWORD;
+  // Pasting into a dashboard often adds a trailing space or line break; ignore those.
+  const username = process.env.STAFF_USERNAME?.trim();
+  const password = process.env.STAFF_PASSWORD?.trim();
   if (username && password) {
     // A short shared password is easy to guess, so it is refused outside local development.
     if (password.length < MIN_PASSWORD && !isDemoAllowed()) return null;
     return { username, password };
   }
   return isDemoAllowed() ? DEMO_STAFF : null;
+}
+
+/** Why login is switched off, for the person fixing the settings (never reveals the values). */
+export function loginSetupProblem(): string | null {
+  if (staffCredentials()) return null;
+  const password = process.env.STAFF_PASSWORD?.trim();
+  if (!process.env.STAFF_USERNAME?.trim() || !password) return "Reception login is not set up yet. Set STAFF_USERNAME and STAFF_PASSWORD in the project settings, then redeploy.";
+  return `STAFF_PASSWORD is too short. Use at least ${MIN_PASSWORD} characters, then redeploy.`;
 }
 
 export const showDemoHint = () => isDemoAllowed() && !(process.env.STAFF_USERNAME && process.env.STAFF_PASSWORD);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ipFrom } from "@/lib/server/http";
 import { hit, resetRateLimits } from "@/lib/server/ratelimit";
-import { checkLogin, makeSession, staffCredentials, verifySession } from "@/lib/server/staff-auth";
+import { checkLogin, loginSetupProblem, makeSession, staffCredentials, verifySession } from "@/lib/server/staff-auth";
 import { signRef, verifyRef } from "@/lib/server/tokenref";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -39,6 +39,21 @@ describe("production fails closed", () => {
     expect(staffCredentials()).toBeNull();
     prod({ STAFF_USERNAME: "desk", STAFF_PASSWORD: "long-enough-pass" });
     expect(checkLogin("desk", "long-enough-pass")).toBe(true);
+  });
+
+  it("says what is wrong with the login settings, without revealing values", () => {
+    prod();
+    expect(loginSetupProblem()).toMatch(/not set up/);
+    prod({ STAFF_USERNAME: "desk", STAFF_PASSWORD: "short" });
+    expect(loginSetupProblem()).toMatch(/too short.*at least 10/);
+    prod({ STAFF_USERNAME: "desk", STAFF_PASSWORD: "long-enough-pass" });
+    expect(loginSetupProblem()).toBeNull();
+  });
+
+  it("ignores spaces or line breaks pasted around the login settings", () => {
+    prod({ STAFF_USERNAME: "desk \n", STAFF_PASSWORD: "  long-enough-pass\n" });
+    expect(checkLogin("desk", "long-enough-pass")).toBe(true);
+    expect(checkLogin("desk", "long-enough-pass ")).toBe(false);
   });
 
   it("a cookie signed with one secret does not verify under another", () => {
