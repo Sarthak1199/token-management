@@ -28,9 +28,6 @@ export default function TokenCard({ status, onChange, onClose }: { status: Publi
   } else if (stage === "turn") {
     head = "It is your turn";
     body = "Please go in to see Dr. Lipy Gupta.";
-  } else if (stage === "held") {
-    head = "Your token is on hold";
-    body = "The clinic staff have put your token on hold. Please come to the reception desk and they will place you back in the queue.";
   } else if (stage === "skipped") {
     head = "Your token was skipped";
     body = "We could not find you when your turn came. If you are at the clinic, please speak to the reception.";
@@ -55,7 +52,7 @@ export default function TokenCard({ status, onChange, onClose }: { status: Publi
     }
   }
 
-  const canLeave = my.status === "waiting" || my.status === "held";
+  const canLeave = my.status === "waiting";
 
   return (
     <section className={`card stage-${stage}`} aria-live="polite" aria-label="Your token">

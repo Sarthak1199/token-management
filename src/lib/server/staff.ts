@@ -17,7 +17,7 @@ export type StaffRow = {
   age: number | null;
   gender: Gender | null;
   visitType: VisitType;
-  status: "serving" | "waiting" | "held";
+  status: "serving" | "waiting";
   issuedAt: number;
   /** When this patient is expected to be seen (waiting only). */
   estAtMs: number | null;
@@ -33,8 +33,8 @@ export type StaffState = {
   active: boolean;
   serving: StaffRow | null;
   nextUp: StaffRow | null;
-  summary: { waiting: number; held: number; seen: number; expectedFinishAt: number | null; bookingStopsAt: number | null; clinicClosesAt: number | null; clinicOpensAt: number | null };
-  /** Held first, then everyone waiting, in queue order (capped at 300). The screen pages through it. */
+  summary: { waiting: number; seen: number; skipped: number; expectedFinishAt: number | null; bookingStopsAt: number | null; clinicClosesAt: number | null; clinicOpensAt: number | null };
+  /** Everyone waiting, in token order (capped at 300). The screen pages through it. */
   queue: StaffRow[];
   settings: Pick<ClinicSettings, "bookingOpenLeadMin" | "bookingStopLeadMin" | "minutesConsult" | "minutesFollowup" | "minutesProcedure">;
   schedule: { day: number; rows: { opens: string; closes: string }[] }[];
@@ -51,13 +51,11 @@ const MAX_QUEUE_ROWS = 300;
 
 export async function buildStaffState(repo: Repository, now: number): Promise<StaffState> {
   const { result, settings, slots, session, queue } = await resolveNow(repo, now);
-  const live = queue.filter((t) => t.status === "serving" || t.status === "waiting" || t.status === "held");
+  const live = queue.filter((t) => t.status === "serving" || t.status === "waiting");
 
   const servingTok = live.find((t) => t.status === "serving");
   const waiting = waitingList(queue);
-  const held = live.filter((t) => t.status === "held").sort((a, b) => a.tokenNo - b.tokenNo);
-  const pending = [...held, ...waiting];
-  const shown = pending.slice(0, MAX_QUEUE_ROWS);
+  const shown = waiting.slice(0, MAX_QUEUE_ROWS);
 
   // One database read for every patient on screen, not one per row.
   const wanted = [...new Set([servingTok, waiting[0], ...shown].filter((t): t is Token => !!t).map((t) => t.patientId))];
@@ -100,8 +98,8 @@ export async function buildStaffState(repo: Repository, now: number): Promise<St
     nextUp: waiting[0] ? row(waiting[0]) : null,
     summary: {
       waiting: waiting.length,
-      held: held.length,
       seen: queue.filter((t) => t.status === "done").length,
+      skipped: queue.filter((t) => t.status === "skipped").length,
       expectedFinishAt: session ? Math.max(now, session.opensAt) + remainingQueueMinutes(queue, settings) * MS.MIN : null,
       bookingStopsAt: window?.stopsAt ?? null,
       clinicClosesAt: session?.closesAt ?? null,
@@ -152,40 +150,16 @@ export async function callNext(repo: Repository, now: number, expectedServingId?
   }
 }
 
-export async function holdServing(repo: Repository, now: number, expectedServingId?: string | null) {
-  const session = await activeSession(repo, now);
-  let t;
-  try {
-    t = await repo.holdServing(session.id, now, expectedServingId);
-  } catch (e) {
-    throw e instanceof QueueMovedError ? staleQueue() : e;
-  }
-  if (!t) throw new StaffError("nobody_serving", "No one is being served right now.", 409);
-  return { held: t.tokenNo };
-}
-
-export async function putBack(repo: Repository, tokenId: string, now: number) {
-  const t = await tokenInSession(repo, tokenId, now);
-  if (t.status !== "held") throw new StaffError("not_held", "Only a token on hold can be put back.", 409);
-  await repo.putBackAtFront(tokenId);
-}
-
-export async function removeToken(repo: Repository, tokenId: string, now: number) {
-  const t = await tokenInSession(repo, tokenId, now);
-  const ok = await repo.removeToken(t.id, now);
-  if (!ok) throw new StaffError("cannot_remove", "That token has already finished.", 409);
-}
-
-/** Skip a token: the patient did not show up. They move to the consulted list as a "no show". */
+/** Skip a token: the patient did not show up. They move to the consulted list as skipped. */
 export async function skipToken(repo: Repository, tokenId: string, now: number) {
   const t = await tokenInSession(repo, tokenId, now);
-  const ok = await repo.removeToken(t.id, now, "no_show");
+  const ok = await repo.skipToken(t.id, now);
   if (!ok) throw new StaffError("cannot_skip", "That token has already finished.", 409);
 }
 
 export async function setVisitType(repo: Repository, tokenId: string, type: VisitType, now: number) {
   const t = await tokenInSession(repo, tokenId, now);
-  if ((["done", "left", "no_show"] as TokenStatus[]).includes(t.status)) throw new StaffError("cannot_change", "That token has already finished.", 409);
+  if ((["done", "skipped"] as TokenStatus[]).includes(t.status)) throw new StaffError("cannot_change", "That token has already finished.", 409);
   await repo.setVisitType(tokenId, type);
 }
 
@@ -236,8 +210,8 @@ export function slotsFromSchedule(input: z.infer<typeof scheduleSchema>): Slot[]
 
 export type ConsultedRow = {
   tokenId: string;
-  /** "consulted" (seen by the doctor) or "no_show" (skipped because they did not show up). */
-  outcome: "consulted" | "no_show";
+  /** "consulted" (seen by the doctor) or "skipped" (did not show up, or left the queue). */
+  outcome: "consulted" | "skipped";
   tokenNo: number;
   visitDate: string;
   name: string;
@@ -288,7 +262,7 @@ export async function buildConsulted(repo: Repository, q: z.infer<typeof consult
       const p = people.get(t.patientId);
       return {
         tokenId: t.id,
-        outcome: t.status === "no_show" ? "no_show" : "consulted",
+        outcome: t.status === "skipped" ? "skipped" : "consulted",
         tokenNo: t.tokenNo,
         visitDate,
         name: p?.fullName ?? "",

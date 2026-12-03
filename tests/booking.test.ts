@@ -33,13 +33,11 @@ describe("booking", () => {
     expect((await repo.listTokens("2026-12-02#0")).length).toBe(1);
   });
 
-  it("the same message applies while being seen or on hold, and also when bookings have closed", async () => {
+  it("the same message applies while being seen, and also when bookings have closed", async () => {
     const repo = new MemoryRepository({ slots: wedSingle });
     const a = await bookToken(repo, form(1), "ip", at("12:00"));
     await repo.callNext("2026-12-02#0", at("12:10")); // being seen
     expect((await bookToken(repo, form(1), "ip", at("12:11"))).error?.code).toBe("already_in_queue");
-    await repo.holdServing("2026-12-02#0", at("12:12")); // on hold
-    expect((await bookToken(repo, form(1), "ip", at("12:13"))).error?.code).toBe("already_in_queue");
     expect((await bookToken(repo, form(1), "ip", at("13:30"))).error?.code).toBe("already_in_queue"); // bookings stopped
     void a;
   });

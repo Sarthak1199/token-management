@@ -62,7 +62,7 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
   it("registers a patient once per phone, keeping what was not changed", async () => {
     const a = await repo.upsertByPhone("+919811111111", { fullName: "Priya Sharma", age: 34, gender: "Female", marketingConsent: true }, NOW);
     expect(a.patientCode).toMatch(/^LG-\d{5}$/);
-    expect(a).toMatchObject({ fullName: "Priya Sharma", age: 34, gender: "Female", marketingConsent: true, visitsCount: 0, consentAt: NOW, firstRegisteredAt: NOW });
+    expect(a).toMatchObject({ fullName: "Priya Sharma", age: 34, gender: "Female", marketingConsent: true, consentAt: NOW });
 
     const b = await repo.upsertByPhone("+919811111111", { fullName: "Priya S", age: 35 }, NOW + 5000);
     expect(b.id).toBe(a.id);
@@ -83,14 +83,13 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     expect(codes.size).toBe(60);
   });
 
-  it("issues sequential token numbers, one per patient, and counts the visit", async () => {
+  it("issues sequential token numbers, one per patient", async () => {
     const p = await person();
     const first = await repo.issueToken(SESSION, p.id, NOW, allow);
-    expect(first).toMatchObject({ ok: true, existing: false, token: { tokenNo: 1, status: "waiting", visitType: "Consult", sessionId: SESSION.id, source: "qr" } });
+    expect(first).toMatchObject({ ok: true, existing: false, token: { tokenNo: 1, status: "waiting", visitType: "Consult", sessionId: SESSION.id } });
     const again = await repo.issueToken(SESSION, p.id, NOW + 1000, allow);
     expect(again).toMatchObject({ ok: true, existing: true });
     expect(again.ok && again.token.id).toBe(first.ok && first.token.id);
-    expect((await repo.getById(p.id))?.visitsCount).toBe(1);
     expect((await book("Second")).tokenNo).toBe(2);
   });
 
@@ -125,32 +124,39 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     expect(await repo.getToken("00000000-0000-0000-0000-000000000000")).toBeNull();
   });
 
-  it("call next, hold, put back at front, remove: one patient served at a time", async () => {
+  it("call next and skip: one patient served at a time, in token order", async () => {
     const [a, b, c, d] = [await book("A"), await book("B"), await book("C"), await book("D")];
     const status = async () => Object.fromEntries((await repo.listTokens(SESSION.id)).map((t) => [t.tokenNo, t.status]));
 
     expect((await repo.callNext(SESSION.id, NOW))?.tokenNo).toBe(1);
     expect(await status()).toEqual({ 1: "serving", 2: "waiting", 3: "waiting", 4: "waiting" });
 
-    expect((await repo.holdServing(SESSION.id, NOW))?.tokenNo).toBe(1);
-    expect(await status()).toEqual({ 1: "held", 2: "serving", 3: "waiting", 4: "waiting" });
+    await repo.callNext(SESSION.id, NOW + 60_000); // 1 done, 2 starts
+    expect(await status()).toEqual({ 1: "done", 2: "serving", 3: "waiting", 4: "waiting" });
 
-    expect((await repo.putBackAtFront(a.id))?.status).toBe("waiting");
-    await repo.callNext(SESSION.id, NOW + 60_000); // B done, A (at the front) is next
-    expect(await status()).toEqual({ 1: "serving", 2: "done", 3: "waiting", 4: "waiting" });
+    // skipping someone who is waiting just takes them out of the line
+    expect((await repo.skipToken(c.id, NOW))?.status).toBe("skipped");
+    expect(await repo.skipToken(c.id, NOW)).toBeNull(); // already skipped
+    expect(await status()).toEqual({ 1: "done", 2: "serving", 3: "skipped", 4: "waiting" });
 
-    expect((await repo.removeToken(c.id, NOW))?.status).toBe("left");
-    expect(await repo.removeToken(c.id, NOW)).toBeNull(); // already gone
-    expect((await repo.removeToken(a.id, NOW))?.status).toBe("left"); // was serving: next one starts
-    expect(await status()).toEqual({ 1: "left", 2: "done", 3: "left", 4: "serving" });
+    // skipping the patient being seen starts the next waiting one (number 3 was skipped, so 4)
+    expect((await repo.skipToken(b.id, NOW))?.status).toBe("skipped");
+    expect(await status()).toEqual({ 1: "done", 2: "skipped", 3: "skipped", 4: "serving" });
 
-    expect(await repo.putBackAtFront(d.id)).toBeNull(); // only held tokens can be put back
+    expect(await repo.skipToken(a.id, NOW)).toBeNull(); // already consulted: cannot be skipped
     await repo.callNext(SESSION.id, NOW);
     expect(await repo.callNext(SESSION.id, NOW)).toBeNull(); // nobody left
-    void b;
+    void d;
   });
 
-  it("refuses a stale 'done, call next' or 'hold' when the queue has moved on", async () => {
+  it("the next patient is always the lowest waiting number", async () => {
+    for (let i = 0; i < 5; i++) await book(`P${i}`);
+    const order: number[] = [];
+    for (let i = 0; i < 5; i++) order.push((await repo.callNext(SESSION.id, NOW))!.tokenNo);
+    expect(order).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("refuses a stale 'done, call next' when the queue has moved on", async () => {
     await book("A");
     await book("B");
     await book("C");
@@ -158,65 +164,43 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     const a = (await repo.listTokens(SESSION.id)).find((t) => t.status === "serving")!;
     expect((await repo.callNext(SESSION.id, NOW, a.id))?.tokenNo).toBe(2); // saw A serving: ok, B starts
     await expect(repo.callNext(SESSION.id, NOW, a.id)).rejects.toBeInstanceOf(QueueMovedError); // second press, still thinks A
-    await expect(repo.holdServing(SESSION.id, NOW, a.id)).rejects.toBeInstanceOf(QueueMovedError);
     await expect(repo.callNext(SESSION.id, NOW, null)).rejects.toBeInstanceOf(QueueMovedError);
     const statuses = (await repo.listTokens(SESSION.id)).map((t) => `${t.tokenNo}:${t.status}`).sort();
     expect(statuses).toEqual(["1:done", "2:serving", "3:waiting"]); // nobody was skipped
   });
 
-  it("skip (no show): leaves the queue, the next patient starts, and the patient is listed as a no show", async () => {
-    const [a, b, c] = [await book("A"), await book("B"), await book("C")];
+  it("skip: leaves the queue, the next patient starts, and the patient is listed as skipped", async () => {
+    const [a, , c] = [await book("A"), await book("B"), await book("C")];
     await repo.callNext(SESSION.id, NOW); // A is being seen
-    const skipped = await repo.removeToken(a.id, NOW + 60_000, "no_show");
-    expect(skipped).toMatchObject({ status: "no_show", completedAt: NOW + 60_000 });
+    const skipped = await repo.skipToken(a.id, NOW + 60_000);
+    expect(skipped).toMatchObject({ status: "skipped", completedAt: NOW + 60_000 });
     const st = Object.fromEntries((await repo.listTokens(SESSION.id)).map((t) => [t.tokenNo, t.status]));
-    expect(st).toEqual({ 1: "no_show", 2: "serving", 3: "waiting" }); // B started, C untouched
+    expect(st).toEqual({ 1: "skipped", 2: "serving", 3: "waiting" }); // B started, C untouched
 
-    // a held patient can be skipped too, without starting anyone
-    await repo.holdServing(SESSION.id, NOW); // B held, C serving
-    expect((await repo.removeToken(b.id, NOW, "no_show"))?.status).toBe("no_show");
-    expect((await repo.listTokens(SESSION.id)).find((t) => t.id === c.id)?.status).toBe("serving");
+    expect(await repo.skipToken(a.id, NOW)).toBeNull(); // cannot be skipped twice
+    await repo.callNext(SESSION.id, NOW + 120_000); // B done, C serving
+    await repo.skipToken(c.id, NOW + 130_000); // C did not show up either
 
-    // already finished tokens cannot be skipped again; a skipped token cannot be removed or put back
-    expect(await repo.removeToken(a.id, NOW, "no_show")).toBeNull();
-    expect(await repo.removeToken(a.id, NOW)).toBeNull();
-    expect(await repo.putBackAtFront(a.id)).toBeNull();
-
-    // listed with the consulted patients, as no shows
-    await repo.callNext(SESSION.id, NOW + 120_000); // C done
     const rows = await repo.listConsulted(WED, WED);
-    expect(rows.map((r) => `${r.token.tokenNo}:${r.token.status}`).sort()).toEqual(["1:no_show", "2:no_show", "3:done"]);
+    expect(rows.map((r) => `${r.token.tokenNo}:${r.token.status}`).sort()).toEqual(["1:skipped", "2:done", "3:skipped"]);
   });
 
-  it("a patient who was skipped can book again", async () => {
+  it("a skipped patient can book again and gets a new number", async () => {
     const p = await person();
     const first = await repo.issueToken(SESSION, p.id, NOW, allow);
     if (!first.ok) throw new Error("setup");
-    await repo.removeToken(first.token.id, NOW, "no_show");
+    await repo.skipToken(first.token.id, NOW);
     expect(await repo.issueToken(SESSION, p.id, NOW, allow)).toMatchObject({ ok: true, existing: false, token: { tokenNo: 2 } });
   });
 
-  it("hold with nobody serving does nothing; call next from an empty queue does nothing", async () => {
-    expect(await repo.holdServing(SESSION.id, NOW)).toBeNull();
+  it("call next from an empty queue does nothing", async () => {
     expect(await repo.callNext(SESSION.id, NOW)).toBeNull();
   });
 
-  it("changes the visit type and the patient's own status", async () => {
+  it("changes the visit type", async () => {
     const t = await book();
     expect((await repo.setVisitType(t.id, "Procedure"))?.visitType).toBe("Procedure");
-    const left = await repo.setStatus(t.id, "left", NOW + 1000);
-    expect(left).toMatchObject({ status: "left", completedAt: NOW + 1000 });
-    const p = await person("Back Again");
-    const x = await repo.issueToken(SESSION, p.id, NOW, allow);
-    expect(x.ok).toBe(true);
-  });
-
-  it("a patient who left can book again and gets a new number", async () => {
-    const p = await person();
-    const first = await repo.issueToken(SESSION, p.id, NOW, allow);
-    await repo.setStatus(first.ok ? first.token.id : "", "left", NOW);
-    const second = await repo.issueToken(SESSION, p.id, NOW, allow);
-    expect(second).toMatchObject({ ok: true, existing: false, token: { tokenNo: 2 } });
+    expect(await repo.setVisitType("00000000-0000-0000-0000-000000000000", "Consult")).toBeNull();
   });
 
   it("lists finished consultations by date range, newest first, with times", async () => {
@@ -257,8 +241,8 @@ describe("postgres database rules", () => {
     const repo = pgDb.repo;
     const a = await repo.upsertByPhone("+919810000011", { fullName: "A" }, NOW);
     await repo.issueToken(session, a.id, NOW, () => null);
-    await expect(pgDb.db.query("insert into tokens (session_id, token_no, patient_id, position) values ($1, 2, $2, 2)", [session.id, a.id])).rejects.toThrow(/one_active_token_per_patient/);
-    await expect(pgDb.db.query("insert into tokens (session_id, token_no, patient_id, position, status) values ($1, 1, $2, 9, 'done')", [session.id, a.id])).rejects.toThrow(/tokens_session_id_token_no_key|duplicate/);
+    await expect(pgDb.db.query("insert into tokens (visit_date, slot, token_no, patient_id) values ($1, 0, 2, $2)", [WED, a.id])).rejects.toThrow(/one_active_token_per_patient/);
+    await expect(pgDb.db.query("insert into tokens (visit_date, slot, token_no, patient_id, status) values ($1, 0, 1, $2, 'done')", [WED, a.id])).rejects.toThrow(/tokens_token_no_key|duplicate/);
   });
 
   it("rejects bad phone numbers, ages, genders, statuses and a second settings row", async () => {
@@ -271,24 +255,12 @@ describe("postgres database rules", () => {
     await bad("insert into schedule_slots (day_of_week, slot_idx, opens, closes) values (6, 0, '12:00', '10:00')");
   });
 
-  it("keeps an audit trail of what happened to each token", async () => {
-    const repo = pgDb.repo;
-    const p = await repo.upsertByPhone("+919810000022", { fullName: "Audit" }, NOW);
-    const r = await repo.issueToken(session, p.id, NOW, () => null);
-    if (!r.ok) throw new Error("setup");
-    await repo.callNext(session.id, NOW);
-    await repo.setVisitType(r.token.id, "Follow-up");
-    await repo.callNext(session.id, NOW);
-    const rows = await pgDb.db.query<{ actor: string; action: string }>("select actor, action from token_events order by id");
-    expect(rows.map((x) => `${x.actor}:${x.action}`)).toEqual(["patient:booked", "staff:called", "staff:visit_type", "staff:done"]);
-  });
-
-  it("the migrated database accepts no_show and still refuses made-up statuses", async () => {
+  it("a token has exactly four states: waiting, serving, done, skipped", async () => {
     const repo = pgDb.repo;
     const a = await repo.upsertByPhone("+919810000044", { fullName: "Status" }, NOW);
     await repo.issueToken(session, a.id, NOW, () => null);
-    await pgDb.db.query("update tokens set status = 'no_show'");
-    await expect(pgDb.db.query("update tokens set status = 'gone'")).rejects.toThrow(/tokens_status_check|check constraint/);
+    for (const ok of ["serving", "done", "skipped", "waiting"]) await pgDb.db.query(`update tokens set status = '${ok}'`);
+    for (const gone of ["held", "left", "no_show", "gone"]) await expect(pgDb.db.query(`update tokens set status = '${gone}'`)).rejects.toThrow(/tokens_status_check|check constraint/);
   });
 
   it("deleting a patient removes their tokens", async () => {
@@ -299,12 +271,68 @@ describe("postgres database rules", () => {
     expect(await pgDb.db.query("select 1 from tokens")).toHaveLength(0);
   });
 
-  it("every table has row level security switched on", async () => {
+  it("the whole database is four tables, all with row level security on", async () => {
     const rows = await pgDb.db.query<{ relname: string; relrowsecurity: boolean }>(
       "select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' order by relname",
     );
-    expect(rows.map((r) => r.relname)).toEqual(["clinic_settings", "patients", "schedule_slots", "sessions", "token_events", "tokens"]);
+    expect(rows.map((r) => r.relname)).toEqual(["clinic_settings", "patients", "schedule_slots", "tokens"]);
     expect(rows.every((r) => r.relrowsecurity)).toBe(true);
+  });
+
+  it("holds only the columns that are used", async () => {
+    const cols = async (t: string) => (await pgDb.db.query<{ column_name: string }>("select column_name from information_schema.columns where table_name = $1 order by ordinal_position", [t])).map((r) => r.column_name);
+    expect(await cols("tokens")).toEqual(["id", "token_no", "patient_id", "visit_type", "status", "issued_at", "called_at", "completed_at", "visit_date", "slot"]);
+    expect(await cols("patients")).toEqual(["id", "patient_code", "full_name", "phone_e164", "age", "gender", "consent_at", "marketing_consent"]);
+    expect(await cols("clinic_settings")).toEqual(["id", "system_on", "booking_open_lead_min", "booking_stop_lead_min", "minutes_consult", "minutes_followup", "minutes_procedure", "updated_at"]);
+    expect(await cols("schedule_slots")).toEqual(["day_of_week", "slot_idx", "opens", "closes"]);
+  });
+
+  it("issue_token hands out consecutive numbers per session and is closed to the public", async () => {
+    const [a, b] = [await pgDb.repo.upsertByPhone("+919810000051", { fullName: "A1" }, NOW), await pgDb.repo.upsertByPhone("+919810000052", { fullName: "B1" }, NOW)];
+    const one = await pgDb.db.query<{ token_no: number }>("select token_no from issue_token($1::date, 0::smallint, $2::uuid, now())", [WED, a.id]);
+    const two = await pgDb.db.query<{ token_no: number }>("select token_no from issue_token($1::date, 0::smallint, $2::uuid, now())", [WED, b.id]);
+    const other = await pgDb.db.query<{ token_no: number }>("select token_no from issue_token($1::date, 1::smallint, $2::uuid, now())", [WED, a.id]);
+    expect([one[0].token_no, two[0].token_no, other[0].token_no]).toEqual([1, 2, 1]); // the evening session counts from 1 again
+  });
+});
+
+describe("migrating a database that has the old design", () => {
+  it("keeps every patient and token and maps the old states to the new four", async () => {
+    const { readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const { PGlite } = await import("@electric-sql/pglite");
+    const sql = (f: string) => readFileSync(path.join(__dirname, "..", "supabase", "migrations", f), "utf8");
+    const pg = new PGlite();
+    for (const f of ["0001_init.sql", "0002_seed.sql", "0003_no_show.sql"]) await pg.exec(sql(f));
+
+    // the old design: sessions, positions, five-plus states, an audit log
+    await pg.exec(`
+      insert into patients (patient_code, full_name, phone_e164, age) values ('LG-00001', 'One', '+919811000001', 30), ('LG-00002', 'Two', '+919811000002', null), ('LG-00003', 'Three', '+919811000003', 41), ('LG-00004', 'Four', '+919811000004', 52), ('LG-00005', 'Five', '+919811000005', 63);
+      insert into sessions (id, visit_date, slot_idx, opens_at, closes_at, last_token) values ('2026-12-02#0', '2026-12-02', 0, now(), now(), 5), ('2026-12-02#1', '2026-12-02', 1, now(), now(), 1);
+      insert into tokens (session_id, token_no, patient_id, position, status) select '2026-12-02#0', n, (select id from patients where patient_code = 'LG-0000' || n), n, (array['waiting','held','left','no_show','done'])[n] from generate_series(1, 5) n;
+      insert into tokens (session_id, token_no, patient_id, position, status) select '2026-12-02#1', 1, id, 1, 'serving' from patients where patient_code = 'LG-00001';
+      insert into token_events (token_id, actor, action) select id, 'patient', 'booked' from tokens;`);
+
+    await pg.exec(sql("0004_simplify.sql"));
+
+    const rows = (await pg.query<{ visit_date: string; slot: number; token_no: number; status: string }>("select to_char(visit_date,'YYYY-MM-DD') as visit_date, slot, token_no, status from tokens order by visit_date, slot, token_no")).rows;
+    expect(rows.map((r) => `${r.visit_date}#${r.slot} no.${r.token_no} ${r.status}`)).toEqual([
+      "2026-12-02#0 no.1 waiting",
+      "2026-12-02#0 no.2 waiting", // was held: back in the line
+      "2026-12-02#0 no.3 skipped", // was left
+      "2026-12-02#0 no.4 skipped", // was no_show
+      "2026-12-02#0 no.5 done",
+      "2026-12-02#1 no.1 serving",
+    ]);
+    expect((await pg.query("select 1 from patients")).rows).toHaveLength(5);
+    expect((await pg.query("select count(*)::int as n from schedule_slots")).rows[0]).toEqual({ n: 12 });
+    const tables = (await pg.query<{ tablename: string }>("select tablename from pg_tables where schemaname = 'public' order by 1")).rows.map((r) => r.tablename);
+    expect(tables).toEqual(["clinic_settings", "patients", "schedule_slots", "tokens"]);
+    // and the new rules are live: the next number continues, the unique rules hold
+    const p = (await pg.query<{ id: string }>("select id from patients where patient_code = 'LG-00005'")).rows[0].id; // a patient with no active token
+    const next = (await pg.query<{ token_no: number }>("select token_no from issue_token('2026-12-02'::date, 0::smallint, $1::uuid, now())", [p])).rows[0];
+    expect(next.token_no).toBe(6);
+    await pg.close();
   });
 });
 

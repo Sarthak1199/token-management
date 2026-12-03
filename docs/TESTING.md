@@ -15,7 +15,7 @@ Everything here can be run again at any time. `npm test` runs the automated part
 | Abuse limits | Booking flood per phone, phone-number guessing per address, bots (hidden field, instant submit), password guessing per address and per login ID. | same |
 | Production settings | Test-clock override ignored; cookies `Secure`, `HttpOnly`, `SameSite=Lax`; refuses to run without real secrets. | same, `tests/security.test.ts` |
 | Fuzzing | Random, malformed and hostile requests at every route (about 63,000 in the deep run). Allowed: normal answers only. Not allowed: a crash, a server error, or any leak of a stack trace, SQL, file path or secret name. | `tests/fuzz.test.ts` (`FUZZ_ITERATIONS=1500` for the deep run) |
-| Same behaviour on both stores | The memory store and a real Postgres engine run the same tests. | `tests/repo.contract.test.ts`, `tests/staff.test.ts` |
+| Same behaviour on both stores | The memory store and a real Postgres engine run the same tests. | `tests/repo.contract.test.ts`, `tests/staff.test.ts` (also checks the database upgrade from the old design keeps all data) |
 | Dependencies and secrets | `npm audit`: 0 vulnerabilities. Git history searched for keys and passwords: none. No `dangerouslySetInnerHTML`, `eval` or shell calls. | run by hand |
 | Live site | Security headers, HTTPS redirect, hidden files (`.env`, `.git`, source) all 404, every staff route 401, forged origin 403. | run by hand |
 | Stored XSS in a real browser | Patients named `<img onerror=...>`, `<script>`, `"><svg onload=...>` and a SQL string were booked; on the reception screen they appear as plain text and nothing runs. | run by hand |

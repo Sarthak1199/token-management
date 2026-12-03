@@ -3,13 +3,11 @@ import { PNG } from "pngjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GET as statusGET } from "@/app/api/status/route";
 import { POST as bookPOST } from "@/app/api/book/route";
+import { POST as leavePOST } from "@/app/api/leave/route";
 import { POST as loginPOST } from "@/app/api/staff/login/route";
 import { POST as logoutPOST } from "@/app/api/staff/logout/route";
 import { GET as stateGET } from "@/app/api/staff/state/route";
 import { POST as nextPOST } from "@/app/api/staff/queue/next/route";
-import { POST as holdPOST } from "@/app/api/staff/queue/hold/route";
-import { POST as recallPOST } from "@/app/api/staff/queue/recall/route";
-import { POST as removePOST } from "@/app/api/staff/queue/remove/route";
 import { POST as skipPOST } from "@/app/api/staff/queue/skip/route";
 import { POST as typePOST } from "@/app/api/staff/queue/visit-type/route";
 import { POST as systemPOST } from "@/app/api/staff/system/route";
@@ -82,7 +80,7 @@ beforeEach(async () => {
 
 describe("staff login and protection", () => {
   it("everything is locked without a login", async () => {
-    for (const [h, m, p] of [[stateGET, "GET", "/api/staff/state"], [nextPOST, "POST", "/api/staff/queue/next"], [holdPOST, "POST", "/api/staff/queue/hold"], [systemPOST, "POST", "/api/staff/system"], [settingsPUT, "PUT", "/api/staff/settings"], [schedulePUT, "PUT", "/api/staff/schedule"], [qrGET, "GET", "/api/staff/qr"], [consultedGET, "GET", "/api/staff/consulted"]] as [H, string, string][]) {
+    for (const [h, m, p] of [[stateGET, "GET", "/api/staff/state"], [nextPOST, "POST", "/api/staff/queue/next"], [skipPOST, "POST", "/api/staff/queue/skip"], [systemPOST, "POST", "/api/staff/system"], [settingsPUT, "PUT", "/api/staff/settings"], [schedulePUT, "PUT", "/api/staff/schedule"], [qrGET, "GET", "/api/staff/qr"], [consultedGET, "GET", "/api/staff/consulted"]] as [H, string, string][]) {
       const res = await call(h, m, p, { body: m === "GET" ? undefined : {} });
       expect(res.status, p).toBe(401);
     }
@@ -131,12 +129,12 @@ describe("staff login and protection", () => {
 });
 
 describe("queue actions change what customers see", () => {
-  it("call next, hold, put back, visit type and remove", async () => {
+  it("call next, visit type and skip", async () => {
     const a = await book("Asha Verma");
     const b = await book("Bharat Singh");
     const c = await book("Chitra Rao");
 
-    // Staff sees full details; the customer page never does
+    // Staff sees full details, in token order; the customer page never does
     let st = await state();
     expect(st.queue.map((r: { name: string }) => r.name)).toEqual(["Asha Verma", "Bharat Singh", "Chitra Rao"]);
     expect(st.queue[0].patientCode).toMatch(/^LG-\d{5}$/);
@@ -152,30 +150,17 @@ describe("queue actions change what customers see", () => {
     expect((await pub(a.ref)).my.stage).toBe("turn");
     expect((await pub(c.ref)).my.ahead).toBe(1);
 
-    // Hold: patient sees "on hold", next patient is served
-    await staff(holdPOST, "POST", "/api/staff/queue/hold");
-    expect((await pub(a.ref)).my.stage).toBe("held");
-    expect((await pub(b.ref)).my.stage).toBe("turn");
-    st = await state();
-    expect(st.summary.held).toBe(1);
-    expect(st.queue[0].status).toBe("held");
-
-    // Put back at front: waiting again, ahead of Chitra
-    const aId = st.queue[0].tokenId;
-    await staff(recallPOST, "POST", "/api/staff/queue/recall", { tokenId: aId });
-    expect((await pub(a.ref)).my.stage).toMatch(/waiting|near|almost/);
-    expect((await pub(a.ref)).my.ahead).toBe(0);
-    expect((await pub(c.ref)).my.ahead).toBe(1);
-
     // Visit type changes the wait estimate
     const before = (await pub(c.ref)).my.waitMin;
-    await staff(typePOST, "POST", "/api/staff/queue/visit-type", { tokenId: aId, visitType: "Procedure" });
+    st = await state();
+    await staff(typePOST, "POST", "/api/staff/queue/visit-type", { tokenId: st.queue[0].tokenId, visitType: "Procedure" });
     expect((await pub(c.ref)).my.waitMin).toBeGreaterThan(before);
 
-    // Remove: customer's token disappears and they can book again
-    const rm = await staff(removePOST, "POST", "/api/staff/queue/remove", { tokenId: aId });
-    expect(rm.status).toBe(200);
-    expect((await pub(a.ref)).my).toBeNull();
+    // Skip a waiting patient: they leave the line, and the customer is told
+    const skip = await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: st.queue[0].tokenId });
+    expect(skip.status).toBe(200);
+    expect((await pub(b.ref)).my.stage).toBe("skipped");
+    expect((await state()).summary.skipped).toBe(1);
 
     // Done, call next until empty
     await staff(nextPOST, "POST", "/api/staff/queue/next");
@@ -183,37 +168,37 @@ describe("queue actions change what customers see", () => {
     await staff(nextPOST, "POST", "/api/staff/queue/next");
     expect((await pub(c.ref)).my.stage).toBe("done");
     expect((await pub()).nowServing).toBeNull();
-    expect((await state()).summary.seen).toBe(2);
+    const done = await state();
+    expect(done.summary.seen).toBe(2); // Asha and Chitra were seen
+    expect(done.summary.skipped).toBe(1); // Bharat was skipped
   });
 
-  it("only one patient is served at a time; hold with nobody serving is a clean error", async () => {
-    await book("One");
-    await book("Two");
-    const hold = await staff(holdPOST, "POST", "/api/staff/queue/hold");
-    expect(hold.status).toBe(409);
+  it("one patient at a time, in token order", async () => {
+    await book("One Person");
+    await book("Two Person");
     await staff(nextPOST, "POST", "/api/staff/queue/next");
+    expect((await state()).serving.name).toBe("One Person");
     await staff(nextPOST, "POST", "/api/staff/queue/next");
     const st = await state();
-    expect(st.serving.name).toBe("Two");
+    expect(st.serving.name).toBe("Two Person");
     expect(st.queue).toHaveLength(0);
   });
 
-  it("removing the patient being served starts the next one; removing a waiting patient before opening does not start the session", async () => {
+  it("skipping a waiting patient before opening does not start the session", async () => {
     const early = "2026-12-02T10:30";
     const a = await book("Early One", early);
     await book("Early Two", early);
     const st0 = await state(early);
-    await staff(removePOST, "POST", "/api/staff/queue/remove", { tokenId: st0.queue[1].tokenId }, early);
+    await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: st0.queue[1].tokenId }, early);
     expect((await state(early)).serving).toBeNull(); // still not started
     await staff(nextPOST, "POST", "/api/staff/queue/next", undefined, early);
     expect((await pub(a.ref, early)).my.stage).toBe("turn");
   });
 
   it("cannot touch a token that is not in today's queue; bad input is a friendly error", async () => {
-    expect((await staff(removePOST, "POST", "/api/staff/queue/remove", { tokenId: "nope" })).status).toBe(404);
-    expect((await staff(removePOST, "POST", "/api/staff/queue/remove", {})).status).toBe(422);
+    expect((await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: "nope" })).status).toBe(404);
+    expect((await staff(skipPOST, "POST", "/api/staff/queue/skip", {})).status).toBe(422);
     expect((await staff(typePOST, "POST", "/api/staff/queue/visit-type", { tokenId: "x", visitType: "Spa" })).status).toBe(422);
-    expect((await staff(recallPOST, "POST", "/api/staff/queue/recall", { tokenId: "nope" })).status).toBe(404);
   });
 
   it("with no session running, queue actions say so", async () => {
@@ -223,8 +208,8 @@ describe("queue actions change what customers see", () => {
   });
 });
 
-describe("skip this token (no show)", () => {
-  it("skips the patient being seen: next one starts, customer is told, listed as a no show", async () => {
+describe("skip this token", () => {
+  it("skips the patient being seen: next one starts, customer is told, listed as skipped", async () => {
     const a = await book("Did Not Come");
     const b = await book("Next Patient");
     await staff(nextPOST, "POST", "/api/staff/queue/next");
@@ -235,28 +220,30 @@ describe("skip this token (no show)", () => {
     expect(r.status).toBe(200);
     const after = await state();
     expect(after.serving.name).toBe("Next Patient"); // called automatically
-    expect(after.summary.seen).toBe(0); // a no-show is not a patient attended
+    expect(after.summary.seen).toBe(0); // skipped is not a patient attended
+    expect(after.summary.skipped).toBe(1);
 
     // the customer sees that their token was skipped, and the owner of the next token is up
     const mine = (await pub(a.ref)).my;
     expect(mine.stage).toBe("skipped");
-    expect(mine.status).toBe("no_show");
+    expect(mine.status).toBe("skipped");
     expect((await pub(b.ref)).my.stage).toBe("turn");
 
-    // listed with the consulted patients, marked as a no show
+    // listed with the consulted patients, marked as skipped
     const list = (await (await call(consultedGET, "GET", "/api/staff/consulted", { cookie })).json()).consulted;
-    expect(list.rows.map((x: { name: string; outcome: string }) => `${x.name}:${x.outcome}`)).toEqual(["Did Not Come:no_show"]);
+    expect(list.rows.map((x: { name: string; outcome: string }) => `${x.name}:${x.outcome}`)).toEqual(["Did Not Come:skipped"]);
   });
 
-  it("skips a held patient without calling anyone", async () => {
-    await book("One");
-    const two = await book("Two");
-    await staff(nextPOST, "POST", "/api/staff/queue/next");
-    await staff(holdPOST, "POST", "/api/staff/queue/hold"); // One held, Two serving
-    const held = (await state()).queue.find((r: { status: string }) => r.status === "held");
-    expect((await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: held.tokenId })).status).toBe(200);
-    expect((await state()).serving.name).toBe("Two");
-    expect((await pub(two.ref)).my.stage).toBe("turn");
+  it("a patient who leaves the queue themselves is recorded as skipped and can book again", async () => {
+    const res = await call(bookPOST, "POST", "/api/book", { body: { phone: "9811166001", fullName: "Changed Mind" } });
+    const d = await res.json();
+    const leave = await call(leavePOST, "POST", "/api/leave", { cookie: (res.headers.get("set-cookie") ?? "").split(";")[0] });
+    expect(leave.status).toBe(200);
+    const st = await state();
+    expect(st.summary.skipped).toBe(1);
+    expect(st.queue).toHaveLength(0);
+    expect((await call(bookPOST, "POST", "/api/book", { body: { phone: "9811166001" } })).status).toBe(200);
+    void d;
   });
 
   it("a second press for the same token is refused, so nobody else is skipped", async () => {
@@ -314,9 +301,6 @@ describe("stale actions are refused", () => {
     expect((await state()).serving.name).toBe("Second"); // Second is still being seen
     expect((await state()).summary.seen).toBe(1);
 
-    // hold is guarded the same way
-    expect((await staff(holdPOST, "POST", "/api/staff/queue/hold", { servingId: firstId })).status).toBe(409);
-    expect((await staff(holdPOST, "POST", "/api/staff/queue/hold", { servingId: (await state()).serving.tokenId })).status).toBe(200);
   });
 
   it("without servingId the old behaviour still works", async () => {
@@ -451,7 +435,7 @@ describe("consulted patients", () => {
     expect(data.consulted.total).toBe(1);
   });
 
-  it("people still waiting, serving, held or removed are not listed", async () => {
+  it("people still waiting or being seen are not in the consulted list", async () => {
     const a = await book("Serving Now");
     await book("Waiting");
     await staff(nextPOST, "POST", "/api/staff/queue/next");

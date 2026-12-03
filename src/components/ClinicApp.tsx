@@ -48,7 +48,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
   const [clock, setClock] = useState(initial.serverNow);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<{ kind: "remove"; row: StaffRow } | { kind: "skip"; row: Pick<StaffRow, "tokenId" | "tokenNo" | "name"> } | { kind: "next"; servingId: string | null } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: "skip"; row: Pick<StaffRow, "tokenId" | "tokenNo" | "name"> } | { kind: "next"; servingId: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => toDraft(initial));
   const [saveNote, setSaveNote] = useState("");
@@ -120,7 +120,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
     };
   }, [call, busy]);
 
-  const seen = s.summary.seen;
+  const finished = s.summary.seen + s.summary.skipped; // refresh the list whenever someone is consulted or skipped
   useEffect(() => {
     if (range === "custom" && (!from || !to)) return;
     let cancelled = false;
@@ -143,7 +143,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
     return () => {
       cancelled = true;
     };
-  }, [range, from, to, seen, router]);
+  }, [range, from, to, finished, router]);
   useEffect(() => setHPage(1), [range, from, to]);
   // If the queue shrinks while someone is on a later page, step back.
   useEffect(() => setQPage((p) => Math.min(p, Math.max(1, Math.ceil(s.queue.length / PAGE_SIZE)))), [s.queue.length]);
@@ -154,7 +154,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
     setBusy(false);
   }
 
-  // Confirmation dialog for Remove
+  // Confirmation dialog (done, call next / skip)
   useEffect(() => {
     const d = dialogRef.current;
     if (!d) return;
@@ -293,7 +293,6 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
               </div>
               <div className="actbtns">
                 <button className="btn big" disabled={busy || !s.active || (!serving && !nextUp)} onClick={() => setConfirm({ kind: "next", servingId: serving?.tokenId ?? null })}>{serving ? "Done, call next" : "Call next"}</button>
-                <button className="btn ghost big" disabled={busy || !serving} onClick={() => act("/api/staff/queue/hold", { servingId: serving?.tokenId ?? null })}>Hold this token</button>
                 <button className="btn danger big" disabled={busy || !serving} onClick={() => serving && setConfirm({ kind: "skip", row: serving })}>Skip this token</button>
               </div>
             </section>
@@ -301,8 +300,8 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
             {/* 2. Summary */}
             <div className="sumstrip" aria-label="Queue summary">
               <div><span>Waiting</span><b>{summary.waiting}</b></div>
-              <div><span>On hold</span><b>{summary.held}</b></div>
               <div><span>Patients attended so far</span><b>{summary.seen}</b></div>
+              <div><span>Patients skipped</span><b>{summary.skipped}</b></div>
               <div><span>Bookings stop</span><b>{s.active && summary.bookingStopsAt ? formatClock(summary.bookingStopsAt) : "—"}</b></div>
               <div><span>Clinic closes</span><b>{summary.clinicClosesAt ? formatClock(summary.clinicClosesAt) : "—"}</b></div>
             </div>
@@ -367,17 +366,10 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
                         </td>
                         <td className="num"><b>{formatClock(r.issuedAt)}</b><div className="muted" style={{ fontSize: 13 }}>{formatDuration(Math.max(0, Math.round((clock - r.issuedAt) / 60000)))} ago</div></td>
                         <td className="num">
-                          {r.status === "waiting" && r.estAtMs ? <><b>{formatClock(r.estAtMs)}</b><div className="muted" style={{ fontSize: 13 }}>in {formatDuration(r.estInMin ?? 0)}</div></> : <b style={{ color: "var(--bad)" }}>On hold</b>}
+                          {r.estAtMs ? <><b>{formatClock(r.estAtMs)}</b><div className="muted" style={{ fontSize: 13 }}>in {formatDuration(r.estInMin ?? 0)}</div></> : "—"}
                         </td>
                         <td>
-                          {r.status === "held" ? (
-                            <div className="inline">
-                              <button className="btn small" disabled={busy} onClick={() => act("/api/staff/queue/recall", { tokenId: r.tokenId })}>Put back at front</button>
-                              <button className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "skip", row: r })}>No show</button>
-                            </div>
-                          ) : (
-                            <button className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "remove", row: r })}>Remove</button>
-                          )}
+                          <button className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "skip", row: r })}>Skip</button>
                         </td>
                       </tr>
                     ))}
@@ -389,7 +381,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
 
             {/* 5. Consulted patients */}
             <section className="card" aria-labelledby="hist-h">
-              <h2 id="hist-h">Consulted patients</h2>
+              <h2 id="hist-h">Consulted and skipped patients</h2>
               <div className="histbar">
                 <label className="sr-only" htmlFor="hist-range">Show consulted patients for</label>
                 <select id="hist-range" value={range} onChange={(e) => setRange(e.target.value as Range)}>
@@ -416,7 +408,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
                         <td>{r.name}<div className="muted num" style={{ fontSize: 13 }}>{r.phone}{(r.age !== null || r.gender) && <> · {[r.age !== null ? `${r.age} yrs` : null, r.gender].filter(Boolean).join(", ")}</>}</div></td>
                         <td className="num">{r.patientCode}</td>
                         <td>{r.visitType}</td>
-                        <td>{r.outcome === "no_show" ? <span className="tag bad">No show</span> : <span className="tag good">Consulted</span>}</td>
+                        <td>{r.outcome === "skipped" ? <span className="tag bad">Skipped</span> : <span className="tag good">Consulted</span>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -487,21 +479,11 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
       </main>
 
       <dialog ref={dialogRef} onClose={() => setConfirm(null)} aria-labelledby="rm-h">
-        {confirm?.kind === "remove" && (
-          <>
-            <h2 id="rm-h" className="disp">Remove token #{confirm.row.tokenNo}?</h2>
-            <p style={{ margin: "0 0 16px" }}>Remove token #{confirm.row.tokenNo} for {confirm.row.name}? This cannot be undone.</p>
-            <div className="inline">
-              <button className="btn ghost" autoFocus onClick={() => setConfirm(null)}>Cancel</button>
-              <button className="btn danger" onClick={async () => { const id = confirm.row.tokenId; setConfirm(null); await act("/api/staff/queue/remove", { tokenId: id }); }}>Remove</button>
-            </div>
-          </>
-        )}
         {confirm?.kind === "skip" && (
           <>
             <h2 id="rm-h" className="disp">Skip token #{confirm.row.tokenNo}?</h2>
             <p style={{ margin: "0 0 16px" }}>
-              <b>{confirm.row.name}</b> did not show up. They will leave the queue and be listed under Consulted patients as a <b>no show</b>.
+              <b>{confirm.row.name}</b> will leave the queue and be listed under Consulted patients as <b>skipped</b>.
               {serving?.tokenId === confirm.row.tokenId && nextUp ? <> The next patient, <b>#{nextUp.tokenNo} {nextUp.name}</b>, will be called.</> : null}
             </p>
             <div className="inline">

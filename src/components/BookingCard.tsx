@@ -25,12 +25,17 @@ async function postBook(body: unknown): Promise<{ ok: true; status: PublicStatus
   }
 }
 
-/** Said wherever someone is about to take a token. */
+/** Said wherever someone is about to take a token. Deliberately loud: people skip small print. */
 function Disclaimer() {
   return (
-    <p className="note" style={{ fontSize: 14, margin: "0 0 14px" }}>
-      <b>Please note:</b> all tokens and numbers are for that day only and cannot be pre-reserved for following days. Please visit the clinic 15 minutes before your token&apos;s estimated time.
-    </p>
+    <div className="notice" role="note">
+      <span className="notice-icon" aria-hidden>!</span>
+      <div>
+        <span className="notice-title">Please note</span>
+        <p>All tokens and numbers are for <b>that day only</b> and cannot be pre-reserved for following days.</p>
+        <p>Please visit the clinic <b>15 minutes before</b> your token&apos;s estimated time.</p>
+      </div>
+    </div>
   );
 }
 

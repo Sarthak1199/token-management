@@ -59,8 +59,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("route inventory", () => {
   it("finds the routes we expect (a guard against the discovery silently finding nothing)", () => {
-    expect(ROUTES.length).toBeGreaterThanOrEqual(17);
-    expect(STAFF_ROUTES.length).toBeGreaterThanOrEqual(12);
+    expect(ROUTES.length).toBeGreaterThanOrEqual(16);
+    expect(STAFF_ROUTES.length).toBeGreaterThanOrEqual(9);
     expect(STAFF_ROUTES.map((r) => r.path)).toEqual(expect.arrayContaining(["/api/staff/state", "/api/staff/queue/next", "/api/staff/queue/skip", "/api/staff/consulted", "/api/staff/qr"]));
   });
 });
@@ -145,7 +145,7 @@ describe.each([["memory"], ["postgres"]] as const)("security on %s", (store) => 
 
   describe("cross-site request forgery: changes from another website are refused", () => {
     const changing = STAFF_ROUTES.flatMap((r) => r.methods.filter(([m]) => m !== "GET").map(([m, h]) => ({ path: r.path, method: m, h })));
-    it("there are changing routes to test", () => expect(changing.length).toBeGreaterThanOrEqual(8));
+    it("there are changing routes to test", () => expect(changing.length).toBeGreaterThanOrEqual(6));
 
     for (const { path, method, h } of changing) {
       it(`${method} ${path}`, async () => {
@@ -170,7 +170,7 @@ describe.each([["memory"], ["postgres"]] as const)("security on %s", (store) => 
     const bodyRoutes = [
       ["/api/book", false],
       ["/api/lookup", false],
-      ["/api/staff/queue/remove", true],
+      ["/api/staff/queue/skip", true],
       ["/api/staff/system", true],
     ] as const;
 
@@ -223,9 +223,7 @@ describe.each([["memory"], ["postgres"]] as const)("security on %s", (store) => 
       // hostile values where ids, dates and ranges are expected
       for (const payload of PAYLOADS) {
         for (const [p, m, b, q] of [
-          ["/api/staff/queue/remove", "POST", { tokenId: payload }, ""],
           ["/api/staff/queue/skip", "POST", { tokenId: payload }, ""],
-          ["/api/staff/queue/recall", "POST", { tokenId: payload }, ""],
           ["/api/staff/queue/visit-type", "POST", { tokenId: payload, visitType: payload }, ""],
           ["/api/staff/consulted", "GET", undefined, `&range=${encodeURIComponent(payload)}&from=${encodeURIComponent(payload)}&to=${encodeURIComponent(payload)}`],
           ["/api/staff/consulted", "GET", undefined, `&range=custom&from=${encodeURIComponent(payload)}&to=2026-12-02`],
@@ -246,7 +244,7 @@ describe.each([["memory"], ["postgres"]] as const)("security on %s", (store) => 
       for (const n of names.filter((n) => n.length >= 2)) expect(stored).toContain(n);
       if (store === "postgres") {
         const tables = await pgDb.db.query<{ n: number }>("select count(*)::int as n from pg_tables where schemaname = 'public'");
-        expect(tables[0].n).toBe(6);
+        expect(tables[0].n).toBe(4);
         expect((await pgDb.db.query<{ n: number }>("select count(*)::int as n from schedule_slots"))[0].n).toBe(12);
         expect((await pgDb.db.query<{ n: number }>("select count(*)::int as n from tokens where status <> 'waiting'"))[0].n).toBe(0);
       }

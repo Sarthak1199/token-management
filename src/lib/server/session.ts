@@ -4,7 +4,7 @@ import type { ClinicSettings, Session, Slot } from "../domain/types";
 import { istParts } from "../time";
 import type { Repository, Token } from "../repo/types";
 
-const PENDING = ["waiting", "serving", "held"];
+const PENDING = ["waiting", "serving"];
 
 export type Resolved = {
   result: StateResult;

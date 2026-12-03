@@ -13,7 +13,6 @@ const tok = (no: number, status: QueueToken["status"], visitType: QueueToken["vi
   tokenNo: no,
   status,
   visitType,
-  position: no,
 });
 const session = sessionsOnDate(wedSingle, WED)[0]; // 11:00-14:00
 
@@ -23,7 +22,7 @@ describe("wait estimate", () => {
     tok(2, "waiting", "Consult"), // 10
     tok(3, "waiting", "Follow-up"), // 6
     tok(4, "waiting", "Consult"), // 10
-    tok(5, "held", "Consult"), // not counted
+    tok(5, "skipped", "Consult"), // not counted
     tok(6, "done", "Consult"),
   ];
   it("remaining minutes = half of serving + all waiting", () => expect(remainingQueueMinutes(queue, S)).toBe(10 + 26));
@@ -56,9 +55,9 @@ describe("stages", () => {
     ["waiting", 2, "almost"],
     ["waiting", 0, "almost"],
     ["serving", 0, "turn"],
-    ["held", 0, "held"],
+    ["skipped", 0, "skipped"],
     ["done", 0, "done"],
   ] as const)("%s with %i ahead is %s", (status, ahead, expected) => {
-    expect(stageFor(status, ahead, S)).toBe(expected);
+    expect(stageFor(status, ahead)).toBe(expected);
   });
 });

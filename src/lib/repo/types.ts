@@ -1,4 +1,4 @@
-import type { ClinicSettings, Gender, QueueToken, Session, Slot, TokenStatus, VisitType } from "../domain/types";
+import type { ClinicSettings, Gender, QueueToken, Session, Slot, VisitType } from "../domain/types";
 
 export type Patient = {
   id: string;
@@ -9,9 +9,6 @@ export type Patient = {
   gender: Gender | null;
   consentAt: number;
   marketingConsent: boolean;
-  visitsCount: number;
-  firstRegisteredAt: number;
-  lastVisitAt: number | null;
 };
 
 export type Token = QueueToken & {
@@ -20,13 +17,12 @@ export type Token = QueueToken & {
   issuedAt: number;
   calledAt: number | null;
   completedAt: number | null;
-  source: string;
 };
 
 export type ConsultedRecord = { token: Token; visitDate: string; slotIdx: 0 | 1 };
 
 /**
- * Thrown by callNext / holdServing when the caller said which patient it saw being served and the
+ * Thrown by callNext when the caller said which patient it saw being served and the
  * queue has moved on since (a second device, a double tap). The check happens inside the same
  * locked step as the change, so two presses at the same instant cannot both go through.
  */
@@ -74,36 +70,29 @@ export type IssueResult =
 export interface QueueRepository {
   /**
    * Called before reading a running session's queue. Returns true if it changed stored data (the
-   * in-memory demo seeds sample patients here). The database creates session rows when the first
-   * token is issued, so it does nothing and returns false.
+   * in-memory demo seeds sample patients here). The database has nothing to prepare, so it returns false.
    */
   ensureSession(session: Session, now: number): Promise<boolean>;
   listTokens(sessionId: string): Promise<Token[]>;
-  /** Every token (any status) of every session held on an IST date, in one read. */
+  /** Every token (any status) of every session on an IST date, in one read. */
   listTokensForDate(date: string): Promise<Token[]>;
   getToken(id: string): Promise<Token | null>;
   /**
-   * Atomic. Run `guard` first; if it returns a reason, reject. Otherwise create the session row if
-   * needed and issue the next number. If the patient already holds an active token in the session
-   * (two requests racing), that token is returned instead of a second one.
+   * Atomic. Run `guard` first; if it returns a reason, reject. Otherwise issue the next number of the
+   * session. If the patient already holds an active token in the session (two requests racing), that
+   * token is returned instead of a second one.
    */
   issueToken(session: Session, patientId: string, now: number, guard: IssueGuard): Promise<IssueResult>;
-  setStatus(tokenId: string, status: TokenStatus, now: number): Promise<Token | null>;
   setVisitType(tokenId: string, type: VisitType): Promise<Token | null>;
   /** Done, call next: finish the serving token and start the first waiting one. */
   callNext(sessionId: string, now: number, expectedServingId?: string | null): Promise<Token | null>;
-  /** Finished consultations and no-shows (status "done" or "no_show") of sessions held between two IST dates, inclusive. */
+  /** Finished consultations and skipped tokens (status "done" or "skipped") of sessions held between two IST dates, inclusive. */
   listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]>;
-  /** Hold the serving token and start the next waiting one. */
-  holdServing(sessionId: string, now: number, expectedServingId?: string | null): Promise<Token | null>;
-  /** Put a held token back at the front of the waiting line. */
-  putBackAtFront(tokenId: string): Promise<Token | null>;
   /**
-   * Staff takes a token out of the queue. "left" = removed (not in any list); "no_show" = skipped
-   * because the patient did not show up (listed with the consulted patients). If it was being
+   * Take a token out of the queue as skipped: the patient did not show up, or left. If it was being
    * served, the next one starts. Returns null if the token had already finished.
    */
-  removeToken(tokenId: string, now: number, as?: "left" | "no_show"): Promise<Token | null>;
+  skipToken(tokenId: string, now: number): Promise<Token | null>;
 }
 
 export type Repository = SettingsRepository & PatientRepository & QueueRepository & {

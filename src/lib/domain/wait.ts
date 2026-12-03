@@ -7,10 +7,10 @@ export function minutesFor(type: VisitType, s: ClinicSettings): number {
   return s.minutesConsult;
 }
 
-const byPosition = (a: QueueToken, b: QueueToken) => a.position - b.position;
+const byNumber = (a: QueueToken, b: QueueToken) => a.tokenNo - b.tokenNo;
 
 export function waitingList<T extends QueueToken>(queue: T[]): T[] {
-  return queue.filter((t) => t.status === "waiting").sort(byPosition);
+  return queue.filter((t) => t.status === "waiting").sort(byNumber);
 }
 
 /** Half of the serving patient's minutes plus everyone waiting. */
@@ -24,12 +24,12 @@ export function remainingQueueMinutes(queue: QueueToken[], s: ClinicSettings): n
 export function minutesAheadOf(token: QueueToken, queue: QueueToken[], s: ClinicSettings): number {
   const serving = queue.find((t) => t.status === "serving");
   const half = serving ? minutesFor(serving.visitType, s) / 2 : 0;
-  const before = waitingList(queue).filter((t) => t.position < token.position);
+  const before = waitingList(queue).filter((t) => t.tokenNo < token.tokenNo);
   return half + before.reduce((sum, t) => sum + minutesFor(t.visitType, s), 0);
 }
 
 export function tokensAhead(token: QueueToken, queue: QueueToken[]): number {
-  return waitingList(queue).filter((t) => t.position < token.position).length;
+  return waitingList(queue).filter((t) => t.tokenNo < token.tokenNo).length;
 }
 
 export type Eta = { waitMin: number; atMs: number };

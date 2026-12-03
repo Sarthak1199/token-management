@@ -67,7 +67,7 @@ export async function bookToken(repo: Repository, raw: unknown, ip: string, now:
   const closed = (state: BookingState) => ({ error: { code: state, message: closedMessages[state] || closedMessages.day_closed, status: 409 } satisfies BookError });
 
   // Already in the queue, being seen, or on hold: one token at a time per phone number.
-  if (existing && queue.some((t) => t.patientId === existing.id && ["waiting", "serving", "held"].includes(t.status))) {
+  if (existing && queue.some((t) => t.patientId === existing.id && ["waiting", "serving"].includes(t.status))) {
     return { error: { code: "already_in_queue", message: ALREADY_IN_QUEUE, status: 409 } satisfies BookError };
   }
   if (!result.canBook) return closed(result.state);
@@ -107,7 +107,7 @@ export async function bookToken(repo: Repository, raw: unknown, ip: string, now:
 
 export async function leaveQueue(repo: Repository, tokenId: string, now: number) {
   const t = await repo.getToken(tokenId);
-  if (!t || (t.status !== "waiting" && t.status !== "held")) return false;
-  await repo.setStatus(tokenId, "left", now);
+  if (!t || t.status !== "waiting") return false;
+  await repo.skipToken(tokenId, now); // leaving the queue is recorded as skipped
   return true;
 }

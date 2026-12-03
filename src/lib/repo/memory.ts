@@ -1,7 +1,7 @@
 import timings from "../../../config/timings.json";
 import { addDays, istParts, istToEpoch } from "../time";
 import { generatePatientCode } from "../domain/patient";
-import { DEFAULT_SETTINGS, type ClinicSettings, type Slot, type TokenStatus, type VisitType } from "../domain/types";
+import { DEFAULT_SETTINGS, type ClinicSettings, type Slot, type VisitType } from "../domain/types";
 import { QueueMovedError, type ConsultedRecord, type IssueGuard, type IssueResult, type Patient, type PatientInput, type Repository, type Token } from "./types";
 import type { Session } from "../domain/types";
 
@@ -40,6 +40,8 @@ export class MemoryRepository implements Repository {
   private tokens = new Map<string, Token>();
   private seedSample: boolean;
   private historySeeded = false;
+  /** Sessions filled with fake past consultations (demo only). */
+  private historyIds = new Set<string>();
 
   constructor(opts: { sample?: boolean; slots?: Slot[]; settings?: Partial<ClinicSettings> } = {}) {
     this.seedSample = opts.sample ?? false;
@@ -65,9 +67,6 @@ export class MemoryRepository implements Repository {
       gender,
       consentAt: now,
       marketingConsent: false,
-      visitsCount: 0,
-      firstRegisteredAt: now,
-      lastVisitAt: null,
     };
     this.patients.set(p.id, p);
     return p;
@@ -123,6 +122,7 @@ export class MemoryRepository implements Repository {
       const session: Session = { id: `${date}#0`, visitDate: date, slotIdx: 0, opensAt: istToEpoch(date, "11:00"), closesAt: istToEpoch(date, "13:30") };
       const entry = { session, lastToken: 0 };
       this.sessions.set(session.id, entry);
+      this.historyIds.add(session.id);
       const count = 4 + ((back * 7) % 6);
       let clock = session.opensAt;
       for (let k = 0; k < count; k++) {
@@ -136,14 +136,18 @@ export class MemoryRepository implements Repository {
         t.calledAt = clock;
         clock += mins * 60_000;
         t.completedAt = clock;
-        p.visitsCount += 1;
-        p.lastVisitAt = clock;
       }
     }
   }
 
   async ensureSession(session: Session, now: number) {
     this.seedHistory(now);
+    // The demo clock may jump to a day that was filled with fake history: start that day fresh.
+    if (this.historyIds.has(session.id)) {
+      for (const [id, t] of this.tokens) if (t.sessionId === session.id) this.tokens.delete(id);
+      this.sessions.delete(session.id);
+      this.historyIds.delete(session.id);
+    }
     if (this.sessions.has(session.id)) return false;
     this.sessions.set(session.id, { session, lastToken: 0 });
     if (!this.seedSample) return true;
@@ -168,11 +172,9 @@ export class MemoryRepository implements Repository {
       patientId,
       visitType: "Consult",
       status: "waiting",
-      position: tokenNo,
       issuedAt: now,
       calledAt: null,
       completedAt: null,
-      source: "qr",
     };
     this.tokens.set(t.id, t);
     return t;
@@ -199,26 +201,13 @@ export class MemoryRepository implements Repository {
     const reason = guard();
     if (reason) return { ok: false, reason };
     const all = [...this.tokens.values()].filter((t) => t.sessionId === sessionId);
-    const active = all.find((t) => t.patientId === patientId && ["waiting", "serving", "held"].includes(t.status));
+    const active = all.find((t) => t.patientId === patientId && ["waiting", "serving"].includes(t.status));
     if (active) return { ok: true, token: { ...active }, existing: true };
     entry.lastToken += 1;
     const t = this.newToken(sessionId, entry.lastToken, patientId, now);
-    const p = this.patients.get(patientId);
-    if (p) {
-      p.visitsCount += 1;
-      p.lastVisitAt = now;
-    }
     return { ok: true, token: { ...t }, existing: false };
   }
 
-  async setStatus(tokenId: string, status: TokenStatus, now: number) {
-    const t = this.tokens.get(tokenId);
-    if (!t) return null;
-    t.status = status;
-    if (status === "serving") t.calledAt = now;
-    if (status === "done" || status === "left") t.completedAt = now;
-    return { ...t };
-  }
   async setVisitType(tokenId: string, type: VisitType) {
     const t = this.tokens.get(tokenId);
     if (!t) return null;
@@ -234,7 +223,7 @@ export class MemoryRepository implements Repository {
       serving.status = "done";
       serving.completedAt = now;
     }
-    const next = list.filter((t) => t.status === "waiting").sort((a, b) => a.position - b.position)[0];
+    const next = list.filter((t) => t.status === "waiting").sort((a, b) => a.tokenNo - b.tokenNo)[0];
     if (!next) return null;
     next.status = "serving";
     next.calledAt = now;
@@ -244,7 +233,7 @@ export class MemoryRepository implements Repository {
   async listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]> {
     const out: ConsultedRecord[] = [];
     for (const t of this.tokens.values()) {
-      if (t.status !== "done" && t.status !== "no_show") continue;
+      if (t.status !== "done" && t.status !== "skipped") continue;
       const s = this.sessions.get(t.sessionId)?.session;
       if (!s || s.visitDate < fromDate || s.visitDate > toDate) continue;
       out.push({ token: { ...t }, visitDate: s.visitDate, slotIdx: s.slotIdx });
@@ -255,38 +244,18 @@ export class MemoryRepository implements Repository {
   private startNext(sessionId: string, now: number) {
     const next = [...this.tokens.values()]
       .filter((t) => t.sessionId === sessionId && t.status === "waiting")
-      .sort((a, b) => a.position - b.position)[0];
+      .sort((a, b) => a.tokenNo - b.tokenNo)[0];
     if (!next) return null;
     next.status = "serving";
     next.calledAt = now;
     return next;
   }
 
-  async holdServing(sessionId: string, now: number, expectedServingId?: string | null) {
-    const serving = [...this.tokens.values()].find((t) => t.sessionId === sessionId && t.status === "serving");
-    if (expectedServingId !== undefined && (serving?.id ?? null) !== expectedServingId) throw new QueueMovedError();
-    if (!serving) return null;
-    serving.status = "held";
-    this.startNext(sessionId, now);
-    return { ...serving };
-  }
-
-  async putBackAtFront(tokenId: string) {
+  async skipToken(tokenId: string, now: number) {
     const t = this.tokens.get(tokenId);
-    if (!t || t.status !== "held") return null;
-    const first = [...this.tokens.values()]
-      .filter((x) => x.sessionId === t.sessionId && x.status === "waiting")
-      .sort((a, b) => a.position - b.position)[0];
-    t.position = first ? first.position - 1 : t.position;
-    t.status = "waiting";
-    return { ...t };
-  }
-
-  async removeToken(tokenId: string, now: number, as: "left" | "no_show" = "left") {
-    const t = this.tokens.get(tokenId);
-    if (!t || t.status === "done" || t.status === "left" || t.status === "no_show") return null;
+    if (!t || t.status === "done" || t.status === "skipped") return null;
     const wasServing = t.status === "serving";
-    t.status = as;
+    t.status = "skipped";
     t.completedAt = now;
     if (wasServing) this.startNext(t.sessionId, now);
     return { ...t };

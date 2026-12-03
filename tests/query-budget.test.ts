@@ -32,7 +32,7 @@ const queries = async (fn: () => Promise<unknown>) => {
 };
 
 describe("database round trips per request", () => {
-  it("customer page refresh: 1 query when warm (2 on the first), 1-2 for a token holder, however long the queue", async () => {
+  it("customer page refresh: 1 query when warm, also for a token holder, however long the queue", async () => {
     let id = "";
     for (let i = 0; i < 40; i++) {
       const r = await bookToken(t.repo, { phone: `9811${String(100000 + i)}`, fullName: `Patient ${i}` }, `ip${i}`, NOW);
@@ -40,8 +40,8 @@ describe("database round trips per request", () => {
     }
     expect(await queries(() => buildPublicStatus(t.repo, NOW, null))).toBeLessThanOrEqual(2); // settings may still be remembered from booking
     expect(await queries(() => buildPublicStatus(t.repo, NOW, null))).toBe(1); // warm: just today's tokens
-    expect(await queries(() => buildPublicStatus(t.repo, NOW, id))).toBe(2); // plus the token holder's own details, once
-    expect(await queries(() => buildPublicStatus(t.repo, NOW, id))).toBe(1); // then remembered
+    expect(await queries(() => buildPublicStatus(t.repo, NOW, id))).toBe(1); // the holder's own details were remembered when they booked
+    expect(await queries(() => buildPublicStatus(t.repo, NOW, id))).toBe(1);
   });
 
   it("closed day: 1 query when warm", async () => {
@@ -66,7 +66,7 @@ describe("database round trips per request", () => {
 
   it("a returning patient's booking is the same cost", async () => {
     await bookToken(t.repo, { phone: "9844444444", fullName: "Back Again" }, "ip1", NOW);
-    await t.repo.setStatus((await t.repo.listTokens("2026-12-02#0")).find((x) => x.status === "waiting")!.id, "left", NOW); // frees the phone... for a different patient
+    await t.repo.skipToken((await t.repo.listTokens("2026-12-02#0")).find((x) => x.status === "waiting")!.id, NOW); // frees the phone... for a different patient
     const n = await queries(() => bookToken(t.repo, { phone: "9855555555", fullName: "Another Patient" }, "ip2", NOW));
     expect(n).toBeLessThanOrEqual(5);
   });

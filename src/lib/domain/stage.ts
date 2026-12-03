@@ -1,12 +1,14 @@
-import type { ClinicSettings, Stage, TokenStatus } from "./types";
+import type { Stage, TokenStatus } from "./types";
 
-export function stageFor(status: TokenStatus, ahead: number, s: Pick<ClinicSettings, "nearAhead" | "almostAhead">): Stage | "left" {
+/** When to start telling a waiting patient their turn is coming: 5 or fewer ahead, then 2 or fewer. */
+export const NEAR_AHEAD = 5;
+export const ALMOST_AHEAD = 2;
+
+export function stageFor(status: TokenStatus, ahead: number): Stage {
   if (status === "serving") return "turn";
-  if (status === "held") return "held";
   if (status === "done") return "done";
-  if (status === "no_show") return "skipped";
-  if (status === "left") return "left";
-  if (ahead <= s.almostAhead) return "almost";
-  if (ahead <= s.nearAhead) return "near";
+  if (status === "skipped") return "skipped";
+  if (ahead <= ALMOST_AHEAD) return "almost";
+  if (ahead <= NEAR_AHEAD) return "near";
   return "waiting";
 }

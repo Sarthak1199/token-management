@@ -1,6 +1,6 @@
 export type VisitType = "Consult" | "Follow-up" | "Procedure";
-/** no_show: did not show up when called; skipped by reception. */
-export type TokenStatus = "waiting" | "serving" | "held" | "done" | "left" | "no_show";
+/** A token is in the queue (waiting), being seen (serving), seen (done), or skipped (did not show up, or left). */
+export type TokenStatus = "waiting" | "serving" | "done" | "skipped";
 export type Gender = "Female" | "Male" | "Other" | "Prefer not to say";
 
 export const VISIT_TYPES: VisitType[] = ["Consult", "Follow-up", "Procedure"];
@@ -14,7 +14,7 @@ export type BookingState =
   | "bookings_stopped"
   | "paused";
 
-export type Stage = "waiting" | "near" | "almost" | "turn" | "held" | "done" | "skipped";
+export type Stage = "waiting" | "near" | "almost" | "turn" | "done" | "skipped";
 
 /** One opening-time row. day: 0 = Monday. */
 export type Slot = {
@@ -40,9 +40,6 @@ export type ClinicSettings = {
   minutesConsult: number;
   minutesFollowup: number;
   minutesProcedure: number;
-  nearAhead: number;
-  almostAhead: number;
-  requireOtp: boolean;
 };
 
 export const DEFAULT_SETTINGS: ClinicSettings = {
@@ -52,9 +49,6 @@ export const DEFAULT_SETTINGS: ClinicSettings = {
   minutesConsult: 10,
   minutesFollowup: 6,
   minutesProcedure: 20,
-  nearAhead: 5,
-  almostAhead: 2,
-  requireOtp: false,
 };
 
 /** The minimum a queue calculation needs to know about a token. */
@@ -63,5 +57,4 @@ export type QueueToken = {
   tokenNo: number;
   status: TokenStatus;
   visitType: VisitType;
-  position: number;
 };

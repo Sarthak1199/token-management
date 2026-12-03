@@ -121,7 +121,7 @@ describe.each([["memory"], ["postgres"]] as const)("fuzzing on %s", (store) => {
     cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
   });
 
-  it("covers every route", () => expect(ROUTES.length).toBeGreaterThanOrEqual(18));
+  it("covers every route", () => expect(ROUTES.length).toBeGreaterThanOrEqual(16));
 
   for (const route of ROUTES) {
     it(`${route.method} ${route.path}: ${ITERATIONS} random requests`, async () => {

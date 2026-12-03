@@ -66,7 +66,7 @@ export async function buildPublicStatus(
   let my: MyToken | null = null;
   if (myTokenId && session) {
     const t = queue.find((x) => x.id === myTokenId);
-    if (t && t.status !== "left") {
+    if (t) {
       const patient = await repo.getById(t.patientId);
       const ahead = t.status === "waiting" ? tokensAhead(t, queue) : 0;
       const work = t.status === "waiting" ? minutesAheadOf(t, queue, settings) : 0;
@@ -75,7 +75,7 @@ export async function buildPublicStatus(
         ref: signRef(t.id),
         tokenNo: t.tokenNo,
         status: t.status,
-        stage: stageFor(t.status, ahead, settings) as Stage,
+        stage: stageFor(t.status, ahead),
         ahead,
         waitMin: t.status === "waiting" ? eta.waitMin : 0,
         etaAtMs: eta.atMs,
@@ -109,7 +109,7 @@ export async function buildPublicStatus(
     canBook: result.canBook,
     active: result.active,
     nowServing: serving?.tokenNo ?? null,
-    sessionStarted: queue.some((t) => t.status === "serving" || t.status === "done" || t.status === "no_show"),
+    sessionStarted: queue.some((t) => t.status === "serving" || t.status === "done"),
     opensAt: session?.opensAt ?? null,
     closesAt: session?.closesAt ?? null,
     bookingOpensAt: result.window?.opensAt ?? null,

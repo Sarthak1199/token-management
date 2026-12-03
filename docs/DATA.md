@@ -1,50 +1,82 @@
-# Data model
+# The database, in plain words
 
-Postgres (Supabase). Created by `supabase/migrations/0001_init.sql`, starting data in `0002_seed.sql`. The app talks to it only from the server (`src/lib/repo/postgres.ts`); patients and staff never connect to the database directly.
-
-## Tables and relations
+Four tables. That is all.
 
 ```mermaid
 erDiagram
-  patients ||--o{ tokens : "has"
-  sessions ||--o{ tokens : "queues"
-  tokens   ||--o{ token_events : "audit"
+  patients ||--o{ tokens : "has many"
   clinic_settings
   schedule_slots
 ```
 
-| Table | One row is | Key columns |
-|---|---|---|
-| `clinic_settings` | The clinic-wide settings (always exactly one row, `id = 1`) | `system_on`, `booking_open_lead_min`, `booking_stop_lead_min` (0, 15, 30, 45, 60, 90 or 120), `minutes_consult` 10, `minutes_followup` 6, `minutes_procedure` 20, `near_ahead` 5, `almost_ahead` 2, `require_otp` |
-| `schedule_slots` | One opening timing of a weekday (max two a day) | `day_of_week` 0 = Monday to 6, `slot_idx` 0 or 1, `opens`, `closes` (closes must be after opens). Unique per day and slot. |
-| `patients` | A registered person | `id` (uuid), `patient_code` (`LG-12345`, unique), `full_name`, `phone_e164` (unique, `+91` and a mobile starting 6-9), `age` 0-120 (optional), `gender` (optional), `consent_at`, `marketing_consent`, `visits_count`, `first_registered_at`, `last_visit_at` |
-| `sessions` | One clinic timing on one date, created when its first token is issued | `id` like `2026-12-02#0`, `visit_date`, `slot_idx`, `opens_at`, `closes_at`, `last_token` (the counter that hands out numbers). Unique per date and slot. |
-| `tokens` | One patient's place in one session's queue | `id`, `session_id` -> sessions, `token_no`, `patient_id` -> patients, `visit_type` (Consult / Follow-up / Procedure), `status` (waiting / serving / held / done / left / no_show), `position` (queue order), `issued_at`, `called_at`, `completed_at`, `source` |
-| `token_events` | One thing that happened to a token | `token_id` -> tokens, `actor` (patient / staff), `action` (booked, called, held, put_back_at_front, removed, skipped_no_show, visit_type, done, left_queue), `at`, `meta` |
+## 1. `patients`: everyone who has registered
+One row per person, found by their mobile number.
 
-Deleting a patient deletes their tokens; deleting a session deletes its tokens; audit rows keep their text but lose the link (`on delete set null`).
+| Column | Meaning |
+|---|---|
+| `id` | internal id (what `tokens` points at) |
+| `patient_code` | the friendly code, like `LG-12345` |
+| `full_name`, `phone_e164` | name, and mobile number as `+91...` (unique) |
+| `age`, `gender` | optional |
+| `consent_at` | when they registered (the moment they agreed to the privacy notice) |
+| `marketing_consent` | ticked the box for offers and updates |
 
-## Rules the database enforces itself
+## 2. `tokens`: every token of every day
+One row per token. This is the queue and also the history.
 
-- **Token numbers are sequential per session with no duplicates.** `unique (session_id, token_no)`, and the number comes from `sessions.last_token`, incremented while the session row is locked. Two patients tapping at the same instant queue up on that lock.
-- **One patient is served at a time.** Partial unique index `one_serving_per_session` (`status = 'serving'`).
-- **One active token per patient per session.** Partial unique index `one_active_token_per_patient` (waiting, serving or held). The same phone gets the same token back; a patient who left can book again.
-- **Bad data is refused:** phone format, age range, gender list, status and visit type lists, booking window dropdown values, one settings row, closing after opening.
-- **"Done, call next" and "Hold" cannot skip anyone:** they run inside the same locked step and refuse if the screen's view of who is being served is out of date.
-- **Row Level Security** is on for every table with no policies, and all rights are revoked from Supabase's public roles (`anon`, `authenticated`). Even with the public API key, nobody can read or write these tables.
+| Column | Meaning |
+|---|---|
+| `visit_date`, `slot` | the day, and which timing of that day (0 = first, 1 = second). Together they are one "session". |
+| `token_no` | the number the patient sees. Starts at 1 in each session. |
+| `patient_id` | **the link to `patients`**: which patient this token belongs to |
+| `visit_type` | Consult, Follow-up or Procedure (sets the wait estimate) |
+| `status` | `waiting`, `serving`, `done` or `skipped` (see below) |
+| `issued_at`, `called_at`, `completed_at` | when booked, when called in, when finished |
 
-## Indexes
+A token has four states, and no others:
 
-`tokens (session_id, status, position)` for the queue, `tokens (patient_id)`, `sessions (visit_date)` for "everything today", `token_events (token_id)`.
+- **waiting**: in the queue
+- **serving**: being seen now
+- **done**: consulted
+- **skipped**: did not show up (or left the queue). Reception's Skip button sets it, and so does a patient tapping "Leave the queue".
 
-## Time
+The queue order is simply the token number.
 
-Instants are `timestamptz`. Clinic days and hours are Asia/Kolkata and are worked out by the app, so nothing depends on the database's time zone. `schedule_slots.opens/closes` are plain clock times (IST).
+## 3. `clinic_settings`: one row
+`system_on` (the On/Off switch), `booking_open_lead_min` and `booking_stop_lead_min` (bookings open and stop this long before opening and closing), and the average time per visit type: `minutes_consult` 10, `minutes_followup` 6, `minutes_procedure` 20.
 
-## Not stored yet
+## 4. `schedule_slots`: the weekly opening times
+One row per timing, at most two a day. `day_of_week` (0 = Monday), `slot_idx` (0 or 1), `opens`, `closes`.
 
-Google Sheet outbox (phase 6), phone block list, OTP codes. Data retention: kept until a patient is deleted (a "Delete patient" action is not built yet).
+## How the database protects the data
+- Token numbers are consecutive with no duplicates in a session: the `issue_token` function locks the session while it hands out a number, so people tapping at the same instant are handled one after the other.
+- Only one patient can be `serving` at a time, and a patient can hold only one `waiting` or `serving` token per session (unique indexes).
+- Phone format, age range, gender list, the four states, the booking-window choices and "closing after opening" are all checked by the database.
+- Deleting a patient deletes their tokens.
+- Every table has row level security on with no policies, and the public Supabase roles have no rights. Only this app's server touches the data.
 
-## Starting data
+## What was removed (and why)
+- **`sessions` table.** It only held a counter and the day's times. A token now carries its own date and timing, and the next number is worked out when the token is issued.
+- **`token_events` table.** A log of who pressed what. Nothing used it.
+- Unused columns: `position` (queue order is the token number), `source`, `visits_count`, `last_visit_at`, `first_registered_at`, `near_ahead`, `almost_ahead`, `require_otp`.
+- The `held` and `left` states, and the hold, put back and remove actions.
 
-One `clinic_settings` row with the defaults above, and Monday to Saturday 11:00-13:30 and 16:00-19:30 (Sunday closed). Both are editable from the reception screen.
+Migration `0004_simplify.sql` upgrades an existing database and keeps its data: held tokens go back to waiting, left and no-show tokens become skipped.
+
+## Letting the clinic read the data without being able to change it
+
+The app's own reception screen cannot edit or delete a patient: there is no such button or API. For looking at all registrations and tokens, there are three ways, from simplest:
+
+1. **A read-only Patients page in the reception screen** (a searchable list with a "Download as Excel" button). It uses the existing staff login, needs no extra account, and cannot change anything by design. *Not built yet.*
+2. **A view-only Google Sheet** that the app copies patients and visits into. The doctor opens it like any sheet and is shared as **Viewer**, so she cannot edit it. *Planned, not built yet.*
+3. **A read-only database login** for someone who uses Excel, Metabase or Looker Studio. Run once in the Supabase SQL editor (choose your own password):
+   ```sql
+   create role clinic_readonly login password 'choose-a-long-password';
+   grant usage on schema public to clinic_readonly;
+   grant select on patients, tokens to clinic_readonly;
+   create policy clinic_reads_patients on patients for select to clinic_readonly using (true);
+   create policy clinic_reads_tokens   on tokens   for select to clinic_readonly using (true);
+   ```
+   That login can read patients and tokens and nothing else: no insert, update or delete. Connect with the Supabase **Transaction pooler** string, using the user `clinic_readonly.<your-project-ref>`.
+
+Avoid giving the clinic a Supabase dashboard login: it can edit tables unless you are on a paid plan with a read-only role.

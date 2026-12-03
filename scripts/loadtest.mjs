@@ -6,8 +6,8 @@
 //   - PATIENTS people arriving over RAMP seconds: check phone, book, then refresh their page every 5 s
 //     (10% change their mind and leave the queue)
 //   - a SPIKE of simultaneous bookings (everyone scanning the QR when the doors open)
-//   - TWO reception devices polling every 3 s and working the queue (call next, hold, put back,
-//     skip, remove, visit type) with the "stale press" guard, so they sometimes collide on purpose
+//   - TWO reception devices polling every 3 s and working the queue (call next, skip, visit type)
+//     with the "stale press" guard, so they sometimes collide on purpose
 //   - an attacker sending junk and guessing the staff password
 // Each patient comes from a different "address" (x-real-ip), like real phones; reception shares one.
 // Afterwards it prints latency percentiles and error counts. Set PSQL="docker exec ... psql ..." to
@@ -126,7 +126,7 @@ async function lurker(i) {
 }
 
 // ---------- reception (two devices) ----------
-const staffEvents = { next: 0, hold: 0, recall: 0, skip: 0, remove: 0, visit: 0, stale: 0 };
+const staffEvents = { next: 0, skipServing: 0, skipWaiting: 0, visit: 0, stale: 0 };
 async function reception(deviceNo) {
   await sleep(2000 + deviceNo * 700);
   let lastHistory = 0;
@@ -146,24 +146,17 @@ async function reception(deviceNo) {
     for (let k = 0; k < acts; k++) {
       const roll = Math.random();
       const serving = s.serving;
-      const held = s.queue.find((r) => r.status === "held");
-      const waiting = s.queue.filter((r) => r.status === "waiting");
+      const waiting = s.queue;
       let res;
-      if (roll < 0.5) {
+      if (roll < 0.6) {
         res = await staff("call next", "/api/staff/queue/next", { method: "POST", body: { servingId: serving?.tokenId ?? null } });
         staffEvents.next++;
-      } else if (roll < 0.6 && serving) {
-        res = await staff("hold", "/api/staff/queue/hold", { method: "POST", body: { servingId: serving.tokenId } });
-        staffEvents.hold++;
-      } else if (roll < 0.68 && held) {
-        res = await staff("put back", "/api/staff/queue/recall", { method: "POST", body: { tokenId: held.tokenId } });
-        staffEvents.recall++;
-      } else if (roll < 0.76 && serving) {
-        res = await staff("skip", "/api/staff/queue/skip", { method: "POST", body: { tokenId: serving.tokenId } });
-        staffEvents.skip++;
-      } else if (roll < 0.8 && waiting.length > 3) {
-        res = await staff("remove", "/api/staff/queue/remove", { method: "POST", body: { tokenId: waiting[waiting.length - 1].tokenId } });
-        staffEvents.remove++;
+      } else if (roll < 0.7 && serving) {
+        res = await staff("skip (serving)", "/api/staff/queue/skip", { method: "POST", body: { tokenId: serving.tokenId } });
+        staffEvents.skipServing++;
+      } else if (roll < 0.78 && waiting.length > 3) {
+        res = await staff("skip (waiting)", "/api/staff/queue/skip", { method: "POST", body: { tokenId: waiting[waiting.length - 1].tokenId } });
+        staffEvents.skipWaiting++;
       } else if (waiting.length) {
         res = await staff("visit type", "/api/staff/queue/visit-type", { method: "POST", body: { tokenId: waiting[0].tokenId, visitType: ["Consult", "Follow-up", "Procedure"][Math.floor(rnd(0, 3))] } });
         staffEvents.visit++;
@@ -261,8 +254,7 @@ async function verifyOwners() {
         const r = await call("status (final check)", "/api/status", { headers: { "x-token-ref": me.ref }, ip: me.ip });
         const db = status.get(id);
         checked++;
-        const shouldSee = db !== "left";
-        if (r.status !== 200 || (r.json.my !== null) !== shouldSee || (shouldSee && r.json.my.tokenNo !== me.tokenNo)) {
+        if (r.status !== 200 || r.json.my === null || r.json.my.status !== db || r.json.my.tokenNo !== me.tokenNo) {
           wrong++;
           if (wrong <= 5) problems.push(`${phone}: database says ${db}, the page shows ${JSON.stringify(r.json?.my?.status ?? null)}`);
         }
@@ -277,16 +269,15 @@ function checkDatabase() {
   const q = (sql) => execSync(`${PSQL} -c "${sql.replace(/"/g, '\\"')}"`).toString().trim();
   console.log("\n=== Database integrity ===");
   const checks = [
-    ["token numbers are unique within each session", "select count(*) from (select session_id, token_no from tokens group by 1,2 having count(*) > 1) x", "0"],
-    ["token numbers run 1..N with no gaps (counter == highest number == count)", "select count(*) from sessions s where s.last_token <> (select count(*) from tokens t where t.session_id = s.id) or s.last_token <> (select coalesce(max(token_no),0) from tokens t where t.session_id = s.id)", "0"],
-    ["at most one patient being served per session", "select count(*) from (select session_id from tokens where status = 'serving' group by 1 having count(*) > 1) x", "0"],
-    ["no patient holds two active tokens in a session", "select count(*) from (select session_id, patient_id from tokens where status in ('waiting','serving','held') group by 1,2 having count(*) > 1) x", "0"],
+    ["token numbers are unique within each session", "select count(*) from (select visit_date, slot, token_no from tokens group by 1,2,3 having count(*) > 1) x", "0"],
+    ["token numbers run 1..N with no gaps in each session", "select count(*) from (select visit_date, slot from tokens group by 1,2 having max(token_no) <> count(*)) x", "0"],
+    ["at most one patient being served per session", "select count(*) from (select visit_date, slot from tokens where status = 'serving' group by 1,2 having count(*) > 1) x", "0"],
+    ["no patient holds two active tokens in a session", "select count(*) from (select visit_date, slot, patient_id from tokens where status in ('waiting','serving') group by 1,2,3 having count(*) > 1) x", "0"],
     ["every token has a patient", "select count(*) from tokens t left join patients p on p.id = t.patient_id where p.id is null", "0"],
-    ["every token was audited as booked", "select count(*) from tokens t where not exists (select 1 from token_events e where e.token_id = t.id and e.action = 'booked')", "0"],
-    ["finished tokens have a finish time", "select count(*) from tokens where status in ('done','no_show','left') and completed_at is null", "0"],
+    ["finished tokens have a finish time", "select count(*) from tokens where status in ('done','skipped') and completed_at is null", "0"],
     ["served tokens have a call time", "select count(*) from tokens where status in ('serving','done') and called_at is null", "0"],
-    ["only valid statuses", "select count(*) from tokens where status not in ('waiting','serving','held','done','left','no_show')", "0"],
-    ["tables and hours intact", "select (select count(*) from pg_tables where schemaname = 'public' and tablename <> 'schema_migrations') || '/' || (select count(*) from schedule_slots)", "6/7"],
+    ["only the four valid states", "select count(*) from tokens where status not in ('waiting','serving','done','skipped')", "0"],
+    ["the database is still four tables, with the clinic hours", "select (select count(*) from pg_tables where schemaname = 'public' and tablename <> 'schema_migrations') || '/' || (select count(*) from schedule_slots)", "4/7"],
   ];
   let ok = true;
   for (const [name, sql, want] of checks) {
