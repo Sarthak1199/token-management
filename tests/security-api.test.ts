@@ -61,7 +61,7 @@ describe("route inventory", () => {
   it("finds the routes we expect (a guard against the discovery silently finding nothing)", () => {
     expect(ROUTES.length).toBeGreaterThanOrEqual(16);
     expect(STAFF_ROUTES.length).toBeGreaterThanOrEqual(9);
-    expect(STAFF_ROUTES.map((r) => r.path)).toEqual(expect.arrayContaining(["/api/staff/state", "/api/staff/queue/next", "/api/staff/queue/skip", "/api/staff/consulted", "/api/staff/qr"]));
+    expect(STAFF_ROUTES.map((r) => r.path)).toEqual(expect.arrayContaining(["/api/staff/state", "/api/staff/queue/next", "/api/staff/queue/skip", "/api/staff/records", "/api/staff/qr"]));
   });
 });
 
@@ -225,8 +225,8 @@ describe.each([["memory"], ["postgres"]] as const)("security on %s", (store) => 
         for (const [p, m, b, q] of [
           ["/api/staff/queue/skip", "POST", { tokenId: payload }, ""],
           ["/api/staff/queue/visit-type", "POST", { tokenId: payload, visitType: payload }, ""],
-          ["/api/staff/consulted", "GET", undefined, `&range=${encodeURIComponent(payload)}&from=${encodeURIComponent(payload)}&to=${encodeURIComponent(payload)}`],
-          ["/api/staff/consulted", "GET", undefined, `&range=custom&from=${encodeURIComponent(payload)}&to=2026-12-02`],
+          ["/api/staff/records", "GET", undefined, `&range=${encodeURIComponent(payload)}&from=${encodeURIComponent(payload)}&to=${encodeURIComponent(payload)}`],
+          ["/api/staff/records", "GET", undefined, `&range=custom&from=${encodeURIComponent(payload)}&to=2026-12-02`],
           ["/api/status", "GET", undefined, `&x=${encodeURIComponent(payload)}`],
         ] as const) {
           const res = await send(handler(p, m), m, p, { cookie, body: b, q });

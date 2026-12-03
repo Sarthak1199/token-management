@@ -40,13 +40,13 @@ Every route: 401 without a valid login, 403 if the request comes from another we
 | `POST /api/staff/logout` | Clears it. |
 | `GET /api/staff/state` | Everything the reception screen shows. |
 | `POST /api/staff/queue/next` `{servingId?}` | Done, call next. Before opening, the first call starts the session. Send the token ID the screen saw being served (or `null`). The check runs inside the same locked database step as the change, so two presses at the same instant cannot both go through: one succeeds, the other gets 409 `stale`. |
-| `POST /api/staff/queue/skip` `{tokenId}` | Skip a token: the patient did not show up. If they were being seen, the next patient is called. They are listed with the consulted patients as skipped, and the customer sees "Your token was skipped". This is the only way out of the queue besides being consulted. |
+| `POST /api/staff/queue/skip` `{tokenId}` | Skip a token: the patient did not show up. If they were being seen, the next patient is called. They show in the Database tab as skipped, and the customer sees "Your token was skipped". This is the only way out of the queue besides being consulted. |
 | `POST /api/staff/queue/visit-type` `{tokenId, visitType}` | Consult, Follow-up or Procedure. Changes wait estimates. |
 | `POST /api/staff/system` `{on}` | Token system On/Off. Off blocks new tokens; places in the queue are kept. |
 | `PUT /api/staff/settings` | `bookingOpenLeadMin`, `bookingStopLeadMin`: 0, 15, 30, 45, 60, 90 or 120. |
 | `PUT /api/staff/schedule` `{days:[{day, rows:[{opens, closes}]}]}` | Weekly opening times, day 0 = Monday, up to two rows a day. |
 | `GET /api/staff/qr?format=png\|svg&download=1` | The permanent QR for `NEXT_PUBLIC_SITE_URL`. The screen shows the SVG and offers the PNG download. |
-| `GET /api/staff/consulted?range=today\|7d\|30d\|custom&from=&to=` | Patients who were consulted, and skipped tokens (default today). `7d` and `30d` include today. Custom takes `from` and `to` as `YYYY-MM-DD`, up to one year, newest first, at most 500 rows (`total` and `truncated` say if there are more). Each row has `outcome`: `consulted` or `skipped`. Returns name, phone, patient ID, age, gender, visit type, booked time, consulted from and to, and minutes with the doctor. |
+| `GET /api/staff/records?view=visits\|patients&range=today\|7d\|30d\|custom&from=&to=` | Read-only data for the Database tab. `view=visits` (default) returns every token in the range in any state (`waiting`, `serving`, `done`, `skipped`) joined with the patient: date, token number, name, phone, patient ID, age, gender, visit type, booked / called / finished times, `returning` (registered before that day) and marketing consent. `view=patients` returns registered patients by registration date with visit count and last visit. `7d` and `30d` include today. Custom takes `from` and `to` as `YYYY-MM-DD`, up to one year. Newest first, at most 5000 rows (`total` and `truncated` say if there are more). |
 
 ## Rules both sides share
 

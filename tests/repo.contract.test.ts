@@ -181,7 +181,7 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     await repo.callNext(SESSION.id, NOW + 120_000); // B done, C serving
     await repo.skipToken(c.id, NOW + 130_000); // C did not show up either
 
-    const rows = await repo.listConsulted(WED, WED);
+    const rows = await repo.listVisits(WED, WED);
     expect(rows.map((r) => `${r.token.tokenNo}:${r.token.status}`).sort()).toEqual(["1:skipped", "2:done", "3:skipped"]);
   });
 
@@ -203,7 +203,7 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     expect(await repo.setVisitType("00000000-0000-0000-0000-000000000000", "Consult")).toBeNull();
   });
 
-  it("lists finished consultations by date range, newest first, with times", async () => {
+  it("lists every visit (any state) by date range, newest first, with times", async () => {
     const other: Session = { id: "2026-11-25#0", visitDate: "2026-11-25", slotIdx: 0, opensAt: at("11:00", "2026-11-25"), closesAt: at("13:30", "2026-11-25") };
     const p1 = await person("Today P");
     const p2 = await person("Old P");
@@ -214,12 +214,27 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
       await repo.callNext(s.id, at("11:30", s.visitDate));
       await repo.callNext(s.id, at("11:40", s.visitDate));
     }
-    const today = await repo.listConsulted(WED, WED);
+    const today = await repo.listVisits(WED, WED);
     expect(today).toHaveLength(1);
     expect(today[0]).toMatchObject({ visitDate: WED, slotIdx: 0, token: { status: "done", tokenNo: 1, calledAt: at("11:30"), completedAt: at("11:40") } });
-    const week = await repo.listConsulted("2026-11-20", WED);
+    const week = await repo.listVisits("2026-11-20", WED);
     expect(week.map((r) => r.visitDate)).toEqual([WED, "2026-11-25"]);
-    expect(await repo.listConsulted("2026-10-01", "2026-10-31")).toEqual([]);
+    expect(await repo.listVisits("2026-10-01", "2026-10-31")).toEqual([]);
+    // someone still waiting is a visit too
+    const waiting = await person("Still Waiting");
+    await repo.issueToken(SESSION, waiting.id, NOW, allow);
+    expect((await repo.listVisits(WED, WED)).map((r) => r.token.status).sort()).toEqual(["done", "waiting"]);
+  });
+
+  it("lists patients by registration date with their visit count and last visit", async () => {
+    const a = await person("Reg A");
+    await person("Reg B");
+    await repo.issueToken(SESSION, a.id, NOW, allow);
+    const all = await repo.listPatients("2000-01-01", "2100-01-01");
+    const ra = all.find((x) => x.id === a.id)!;
+    expect(ra).toMatchObject({ visits: 1, lastVisitDate: WED });
+    expect(all.find((x) => x.fullName === "Reg B")).toMatchObject({ visits: 0, lastVisitDate: null });
+    expect(await repo.listPatients("2000-01-01", "2000-01-02")).toEqual([]);
   });
 });
 

@@ -19,7 +19,11 @@ export type Token = QueueToken & {
   completedAt: number | null;
 };
 
-export type ConsultedRecord = { token: Token; visitDate: string; slotIdx: 0 | 1 };
+/** One visit: a token (any state) with the date and timing it belongs to. */
+export type VisitRecord = { token: Token; visitDate: string; slotIdx: 0 | 1 };
+
+/** A registered patient with how many visits they have had. */
+export type PatientRecord = Patient & { visits: number; lastVisitDate: string | null };
 
 /**
  * Thrown by callNext when the caller said which patient it saw being served and the
@@ -86,8 +90,10 @@ export interface QueueRepository {
   setVisitType(tokenId: string, type: VisitType): Promise<Token | null>;
   /** Done, call next: finish the serving token and start the first waiting one. */
   callNext(sessionId: string, now: number, expectedServingId?: string | null): Promise<Token | null>;
-  /** Finished consultations and skipped tokens (status "done" or "skipped") of sessions held between two IST dates, inclusive. */
-  listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]>;
+  /** Every token (any state) of the sessions held between two IST dates, inclusive. Read-only, for the Database tab. */
+  listVisits(fromDate: string, toDate: string): Promise<VisitRecord[]>;
+  /** Every patient who registered between two IST dates, inclusive, with their visit counts. Read-only. */
+  listPatients(fromDate: string, toDate: string): Promise<PatientRecord[]>;
   /**
    * Take a token out of the queue as skipped: the patient did not show up, or left. If it was being
    * served, the next one starts. Returns null if the token had already finished.

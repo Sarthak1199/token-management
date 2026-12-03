@@ -2,7 +2,7 @@ import timings from "../../../config/timings.json";
 import { addDays, istParts, istToEpoch } from "../time";
 import { generatePatientCode } from "../domain/patient";
 import { DEFAULT_SETTINGS, type ClinicSettings, type Slot, type VisitType } from "../domain/types";
-import { QueueMovedError, type ConsultedRecord, type IssueGuard, type IssueResult, type Patient, type PatientInput, type Repository, type Token } from "./types";
+import { QueueMovedError, type PatientRecord, type VisitRecord, type IssueGuard, type IssueResult, type Patient, type PatientInput, type Repository, type Token } from "./types";
 import type { Session } from "../domain/types";
 
 export function slotsFromConfig(): Slot[] {
@@ -230,13 +230,23 @@ export class MemoryRepository implements Repository {
     return { ...next };
   }
 
-  async listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]> {
-    const out: ConsultedRecord[] = [];
+  async listVisits(fromDate: string, toDate: string): Promise<VisitRecord[]> {
+    const out: VisitRecord[] = [];
     for (const t of this.tokens.values()) {
-      if (t.status !== "done" && t.status !== "skipped") continue;
       const s = this.sessions.get(t.sessionId)?.session;
       if (!s || s.visitDate < fromDate || s.visitDate > toDate) continue;
       out.push({ token: { ...t }, visitDate: s.visitDate, slotIdx: s.slotIdx });
+    }
+    return out;
+  }
+
+  async listPatients(fromDate: string, toDate: string): Promise<PatientRecord[]> {
+    const out: PatientRecord[] = [];
+    for (const p of this.patients.values()) {
+      const registered = istParts(p.consentAt).date;
+      if (registered < fromDate || registered > toDate) continue;
+      const dates = [...this.tokens.values()].filter((t) => t.patientId === p.id).map((t) => this.sessions.get(t.sessionId)?.session.visitDate ?? "").filter(Boolean).sort();
+      out.push({ ...p, visits: dates.length, lastVisitDate: dates.at(-1) ?? null });
     }
     return out;
   }

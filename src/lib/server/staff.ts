@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { displayPhone } from "../domain/patient";
 import { etaFromMinutes, minutesAheadOf, remainingQueueMinutes, tokensAhead, waitingList } from "../domain/wait";
-import { addDays, istParts, MS } from "../time";
+import { MS } from "../time";
 import { VISIT_TYPES, type BookingState, type ClinicSettings, type Gender, type Slot, type TokenStatus, type VisitType } from "../domain/types";
 import { QueueMovedError, type Repository, type Token } from "../repo/types";
 import { customerUrl } from "./qr";
@@ -204,78 +204,4 @@ export function slotsFromSchedule(input: z.infer<typeof scheduleSchema>): Slot[]
     });
   }
   return slots;
-}
-
-// ---------- Consulted patients (history) ----------
-
-export type ConsultedRow = {
-  tokenId: string;
-  /** "consulted" (seen by the doctor) or "skipped" (did not show up, or left the queue). */
-  outcome: "consulted" | "skipped";
-  tokenNo: number;
-  visitDate: string;
-  name: string;
-  phone: string;
-  patientCode: string;
-  age: number | null;
-  gender: Gender | null;
-  visitType: VisitType;
-  /** Booked at. */
-  issuedAt: number;
-  calledAt: number | null;
-  completedAt: number | null;
-  /** Minutes with the doctor. */
-  minutes: number | null;
-};
-
-export type ConsultedResult = { from: string; to: string; total: number; truncated: boolean; rows: ConsultedRow[] };
-
-const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-02");
-export const consultedQuerySchema = z.object({
-  range: z.enum(["today", "7d", "30d", "custom"]).default("today"),
-  from: dateStr.optional(),
-  to: dateStr.optional(),
-});
-
-const MAX_ROWS = 500;
-const MAX_SPAN_DAYS = 366;
-
-/** Resolve a range to IST dates. 7d and 30d include today. */
-export function resolveRange(q: z.infer<typeof consultedQuerySchema>, now: number): { from: string; to: string } {
-  const today = istParts(now).date;
-  if (q.range === "today") return { from: today, to: today };
-  if (q.range === "7d") return { from: addDays(today, -6), to: today };
-  if (q.range === "30d") return { from: addDays(today, -29), to: today };
-  if (!q.from || !q.to) throw new StaffError("invalid", "Choose both a start and an end date.", 422);
-  if (q.from > q.to) throw new StaffError("invalid", "The start date must be before the end date.", 422);
-  const days = (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000;
-  if (days > MAX_SPAN_DAYS) throw new StaffError("invalid", "Please choose a range of up to one year.", 422);
-  return { from: q.from, to: q.to };
-}
-
-export async function buildConsulted(repo: Repository, q: z.infer<typeof consultedQuerySchema>, now: number): Promise<ConsultedResult> {
-  const { from, to } = resolveRange(q, now);
-  const all = (await repo.listConsulted(from, to)).sort((a, b) => (b.token.completedAt ?? 0) - (a.token.completedAt ?? 0));
-  const shown = all.slice(0, MAX_ROWS);
-  const people = new Map((await repo.getPatients([...new Set(shown.map((r) => r.token.patientId))])).map((p) => [p.id, p]));
-  const rows = shown.map(({ token: t, visitDate }): ConsultedRow => {
-      const p = people.get(t.patientId);
-      return {
-        tokenId: t.id,
-        outcome: t.status === "skipped" ? "skipped" : "consulted",
-        tokenNo: t.tokenNo,
-        visitDate,
-        name: p?.fullName ?? "",
-        phone: p ? displayPhone(p.phoneE164) : "",
-        patientCode: p?.patientCode ?? "",
-        age: p?.age ?? null,
-        gender: p?.gender ?? null,
-        visitType: t.visitType,
-        issuedAt: t.issuedAt,
-        calledAt: t.calledAt,
-        completedAt: t.completedAt,
-        minutes: t.calledAt && t.completedAt ? Math.max(1, Math.round((t.completedAt - t.calledAt) / MS.MIN)) : null,
-      };
-  });
-  return { from, to, total: all.length, truncated: all.length > MAX_ROWS, rows };
 }

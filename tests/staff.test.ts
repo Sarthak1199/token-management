@@ -14,7 +14,7 @@ import { POST as systemPOST } from "@/app/api/staff/system/route";
 import { PUT as settingsPUT } from "@/app/api/staff/settings/route";
 import { PUT as schedulePUT } from "@/app/api/staff/schedule/route";
 import { GET as qrGET } from "@/app/api/staff/qr/route";
-import { GET as consultedGET } from "@/app/api/staff/consulted/route";
+import { GET as recordsGET } from "@/app/api/staff/records/route";
 import { setRepository } from "@/lib/repo";
 import { MemoryRepository } from "@/lib/repo/memory";
 import { createTestDatabase } from "./pg";
@@ -80,7 +80,7 @@ beforeEach(async () => {
 
 describe("staff login and protection", () => {
   it("everything is locked without a login", async () => {
-    for (const [h, m, p] of [[stateGET, "GET", "/api/staff/state"], [nextPOST, "POST", "/api/staff/queue/next"], [skipPOST, "POST", "/api/staff/queue/skip"], [systemPOST, "POST", "/api/staff/system"], [settingsPUT, "PUT", "/api/staff/settings"], [schedulePUT, "PUT", "/api/staff/schedule"], [qrGET, "GET", "/api/staff/qr"], [consultedGET, "GET", "/api/staff/consulted"]] as [H, string, string][]) {
+    for (const [h, m, p] of [[stateGET, "GET", "/api/staff/state"], [nextPOST, "POST", "/api/staff/queue/next"], [skipPOST, "POST", "/api/staff/queue/skip"], [systemPOST, "POST", "/api/staff/system"], [settingsPUT, "PUT", "/api/staff/settings"], [schedulePUT, "PUT", "/api/staff/schedule"], [qrGET, "GET", "/api/staff/qr"], [recordsGET, "GET", "/api/staff/records"]] as [H, string, string][]) {
       const res = await call(h, m, p, { body: m === "GET" ? undefined : {} });
       expect(res.status, p).toBe(401);
     }
@@ -229,9 +229,10 @@ describe("skip this token", () => {
     expect(mine.status).toBe("skipped");
     expect((await pub(b.ref)).my.stage).toBe("turn");
 
-    // listed with the consulted patients, marked as skipped
-    const list = (await (await call(consultedGET, "GET", "/api/staff/consulted", { cookie })).json()).consulted;
-    expect(list.rows.map((x: { name: string; outcome: string }) => `${x.name}:${x.outcome}`)).toEqual(["Did Not Come:skipped"]);
+    // recorded in the Database tab as skipped
+    const list = (await (await call(recordsGET, "GET", "/api/staff/records?view=visits", { cookie })).json()).records;
+    expect(list.rows.map((x: { name: string; status: string }) => `${x.name}:${x.status}`).sort()).toEqual(["Did Not Come:skipped", "Next Patient:serving"]);
+    expect(list.rows.find((x: { name: string }) => x.name === "Did Not Come").status).toBe("skipped");
   });
 
   it("a patient who leaves the queue themselves is recorded as skipped and can book again", async () => {
@@ -269,7 +270,7 @@ describe("skip this token", () => {
     const t = await book("Finished");
     await staff(nextPOST, "POST", "/api/staff/queue/next");
     await staff(nextPOST, "POST", "/api/staff/queue/next"); // done
-    const done = await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: (await pub(t.ref)).my.ref && (await (await call(consultedGET, "GET", "/api/staff/consulted", { cookie })).json()).consulted.rows[0].tokenId });
+    const done = await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: (await pub(t.ref)).my.ref && (await (await call(recordsGET, "GET", "/api/staff/records?view=visits", { cookie })).json()).records.rows.find((r: { status: string }) => r.status === "done").tokenId });
     expect(done.status).toBe(409); // already consulted
   });
 });
@@ -396,15 +397,15 @@ describe("clinic QR", () => {
   });
 });
 
-describe("consulted patients", () => {
+describe("database records", () => {
   const finishOne = async (name: string, day: string) => {
     const t = `${day}T11:30`;
     await book(name, t);
     await staff(nextPOST, "POST", "/api/staff/queue/next", undefined, t); // starts them
     await staff(nextPOST, "POST", "/api/staff/queue/next", undefined, t); // done
   };
-  const consulted = async (q: string) => {
-    const res = await call(consultedGET, "GET", `/api/staff/consulted${q}`, { cookie });
+  const records = async (q: string) => {
+    const res = await call(recordsGET, "GET", `/api/staff/records${q}`, { cookie });
     return { status: res.status, data: await res.json() };
   };
 
@@ -414,7 +415,7 @@ describe("consulted patients", () => {
     await finishOne("Old Patient", "2026-11-25"); // 7 days ago: only inside 30 days
     await finishOne("Month Ago Patient", "2026-11-03"); // 29 days ago: inside 30 days
 
-    const names = async (q: string) => (await consulted(q)).data.consulted.rows.map((r: { name: string }) => r.name);
+    const names = async (q: string) => (await records(q)).data.records.rows.map((r: { name: string }) => r.name);
     expect(await names("")).toEqual(["Today Patient"]); // default is today
     expect(await names("?range=today")).toEqual(["Today Patient"]);
     expect((await names("?range=7d")).sort()).toEqual(["Last Week Patient", "Today Patient"]);
@@ -423,31 +424,40 @@ describe("consulted patients", () => {
     expect((await names("?range=custom&from=2026-11-01&to=2026-11-30")).sort()).toEqual(["Last Week Patient", "Month Ago Patient", "Old Patient"]);
   });
 
-  it("rows carry the same details as the queue plus the consultation times", async () => {
+  it("visit rows carry the patient's details and the times", async () => {
     await finishOne("Detail Patient", "2026-12-02");
-    const { data } = await consulted("");
-    const r = data.consulted.rows[0];
-    expect(r).toMatchObject({ name: "Detail Patient", age: 40, gender: "Male", visitType: "Consult" });
+    const { data } = await records("");
+    const r = data.records.rows[0];
+    expect(r).toMatchObject({ name: "Detail Patient", age: 40, gender: "Male", visitType: "Consult", status: "done", returning: false });
     expect(r.patientCode).toMatch(/^LG-\d{5}$/);
     expect(r.phone).toMatch(/^\+91 \d{5} \d{5}$/);
     expect(r.completedAt).toBeGreaterThanOrEqual(r.calledAt);
     expect(r.issuedAt).toBeLessThanOrEqual(r.calledAt);
-    expect(data.consulted.total).toBe(1);
+    expect(data.records.total).toBe(1);
   });
 
-  it("people still waiting or being seen are not in the consulted list", async () => {
-    const a = await book("Serving Now");
+  it("includes people still waiting or being seen, with their status", async () => {
+    await book("Serving Now");
     await book("Waiting");
     await staff(nextPOST, "POST", "/api/staff/queue/next");
-    expect((await consulted("")).data.consulted.rows).toHaveLength(0);
+    const rows = (await records("")).data.records.rows;
+    expect(rows.map((r: { name: string; status: string }) => `${r.name}:${r.status}`).sort()).toEqual(["Serving Now:serving", "Waiting:waiting"]);
     await staff(nextPOST, "POST", "/api/staff/queue/next");
-    expect((await consulted("")).data.consulted.rows.map((r: { name: string }) => r.name)).toEqual(["Serving Now"]);
-    void a;
+    expect((await records("")).data.records.rows.map((r: { name: string; status: string }) => `${r.name}:${r.status}`).sort()).toEqual(["Serving Now:done", "Waiting:serving"]);
   });
 
-  it("validates custom dates", async () => {
-    for (const q of ["?range=custom", "?range=custom&from=2026-12-03&to=2026-12-02", "?range=custom&from=2024-01-01&to=2026-12-02", "?range=custom&from=yesterday&to=today", "?range=forever"]) {
-      expect((await consulted(q)).status, q).toBe(422);
+  it("the patients view lists registered people with visit counts", async () => {
+    await finishOne("Reg Patient", "2026-12-02");
+    const { status, data } = await records("?view=patients");
+    expect(status).toBe(200);
+    expect(data.records.view).toBe("patients");
+    expect(data.records.rows[0]).toMatchObject({ name: "Reg Patient", visits: 1, lastVisitDate: "2026-12-02", marketingConsent: false });
+    expect(data.records.rows[0].phone).toMatch(/^\+91 \d{5} \d{5}$/);
+  });
+
+  it("validates the view and custom dates", async () => {
+    for (const q of ["?range=custom", "?range=custom&from=2026-12-03&to=2026-12-02", "?range=custom&from=2024-01-01&to=2026-12-02", "?range=custom&from=yesterday&to=today", "?range=forever", "?view=everything"]) {
+      expect((await records(q)).status, q).toBe(422);
     }
   });
 });

@@ -3,9 +3,9 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import DateRangePicker from "./DateRangePicker";
+import DatabaseTab from "./DatabaseTab";
 import Pager, { PAGE_SIZE } from "./Pager";
-import type { ConsultedResult, StaffRow, StaffState } from "@/lib/server/staff";
+import type { StaffRow, StaffState } from "@/lib/server/staff";
 import { VISIT_TYPES, type BookingState, type VisitType } from "@/lib/domain/types";
 import { DAY_NAMES, formatClock, formatDuration, formatMinutes, istParts } from "@/lib/time";
 
@@ -58,14 +58,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
   const received = useRef({ server: initial.serverNow, local: 0 });
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  // Consulted patients (history)
-  type Range = "today" | "7d" | "30d" | "custom";
-  const [range, setRange] = useState<Range>("today");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [consulted, setConsulted] = useState<ConsultedResult | null>(null);
-  const [histError, setHistError] = useState("");
-  const [hPage, setHPage] = useState(1);
+  const [tab, setTab] = useState<"dashboard" | "database">("dashboard");
   const [qPage, setQPage] = useState(1);
 
   const devNow = () => new URLSearchParams(location.search).get("devNow");
@@ -120,31 +113,16 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
     };
   }, [call, busy]);
 
-  const finished = s.summary.seen + s.summary.skipped; // refresh the list whenever someone is consulted or skipped
+  /** Changes whenever someone is consulted or skipped, so the Database tab reloads. */
+  const finished = s.summary.seen + s.summary.skipped + s.summary.waiting;
   useEffect(() => {
-    if (range === "custom" && (!from || !to)) return;
-    let cancelled = false;
-    (async () => {
-      const qs = new URLSearchParams({ range, ...(range === "custom" ? { from, to } : {}) });
-      const dn = new URLSearchParams(location.search).get("devNow");
-      if (dn) qs.set("devNow", dn);
-      try {
-        const res = await fetch(`/api/staff/consulted?${qs}`, { cache: "no-store" });
-        if (res.status === 401) return router.replace("/clinic/login");
-        const d = await res.json();
-        if (cancelled) return;
-        if (!res.ok) return setHistError(d.message ?? "Could not load the list.");
-        setHistError("");
-        setConsulted(d.consulted);
-      } catch {
-        if (!cancelled) setHistError("Could not reach the server.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [range, from, to, finished, router]);
-  useEffect(() => setHPage(1), [range, from, to]);
+    const h = location.hash.replace("#", "");
+    if (h === "database") setTab("database");
+  }, []);
+  const pickTab = (t: "dashboard" | "database") => {
+    setTab(t);
+    history.replaceState(null, "", t === "database" ? "#database" : location.pathname + location.search);
+  };
   // If the queue shrinks while someone is on a later page, step back.
   useEffect(() => setQPage((p) => Math.min(p, Math.max(1, Math.ceil(s.queue.length / PAGE_SIZE)))), [s.queue.length]);
 
@@ -262,7 +240,12 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
       <main>
         <div className="wrap">
           {error && <p role="alert" className="note warn" style={{ marginBottom: 12 }}>{error}</p>}
-          <div className="grid">
+          <div className="tabs" role="tablist" aria-label="Reception sections">
+            <button role="tab" aria-selected={tab === "dashboard"} onClick={() => pickTab("dashboard")}>Dashboard</button>
+            <button role="tab" aria-selected={tab === "database"} onClick={() => pickTab("database")}>Database</button>
+          </div>
+          {tab === "database" && <DatabaseTab today={istDate(clock)} refreshKey={finished} />}
+          <div className="grid" hidden={tab !== "dashboard"}>
             {/* 1. Now serving */}
             <section className="card act" aria-label="Now serving">
               <div className="act-top">
@@ -379,45 +362,6 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
               <Pager page={qPage} total={s.queue.length} onPage={setQPage} label="Queue" />
             </section>
 
-            {/* 5. Consulted patients */}
-            <section className="card" aria-labelledby="hist-h">
-              <h2 id="hist-h">Consulted and skipped patients</h2>
-              <div className="histbar">
-                <label className="sr-only" htmlFor="hist-range">Show consulted patients for</label>
-                <select id="hist-range" value={range} onChange={(e) => setRange(e.target.value as Range)}>
-                  <option value="today">Today</option>
-                  <option value="7d">Last 7 days</option>
-                  <option value="30d">Last 30 days</option>
-                  <option value="custom">Pick dates</option>
-                </select>
-                {range === "custom" && <DateRangePicker from={from} to={to} max={istDate(clock)} onChange={(a, b) => { setFrom(a); setTo(b); }} />}
-              </div>
-              {histError && <p role="alert" className="err">{histError}</p>}
-              <div className="scroll">
-                <table className="tbl">
-                  <thead>
-                    <tr><th>Date</th><th>Time</th><th>Token</th><th>Patient</th><th>Patient ID</th><th>Visit</th><th>Status</th></tr>
-                  </thead>
-                  <tbody>
-                    {consulted && consulted.rows.length === 0 && <tr><td colSpan={7} className="muted">No consultations finished in this period.</td></tr>}
-                    {consulted?.rows.slice((hPage - 1) * PAGE_SIZE, hPage * PAGE_SIZE).map((r) => (
-                      <tr key={r.tokenId}>
-                        <td className="num">{shortDate(r.visitDate)}</td>
-                        <td className="num">{formatClock(r.calledAt ?? r.completedAt ?? r.issuedAt)}</td>
-                        <td className="num"><b>#{r.tokenNo}</b></td>
-                        <td>{r.name}<div className="muted num" style={{ fontSize: 13 }}>{r.phone}{(r.age !== null || r.gender) && <> · {[r.age !== null ? `${r.age} yrs` : null, r.gender].filter(Boolean).join(", ")}</>}</div></td>
-                        <td className="num">{r.patientCode}</td>
-                        <td>{r.visitType}</td>
-                        <td>{r.outcome === "skipped" ? <span className="tag bad">Skipped</span> : <span className="tag good">Consulted</span>}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {consulted && <Pager page={hPage} total={consulted.rows.length} onPage={setHPage} label="Consulted patients" />}
-              {consulted?.truncated && <p className="muted" style={{ margin: "10px 0 0", fontSize: 14 }}>Showing the latest {consulted.rows.length} of {consulted.total}. Pick a shorter period to see the rest.</p>}
-            </section>
-
             {/* 6. Opening times */}
             <section className="card" id="timings">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
@@ -483,7 +427,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
           <>
             <h2 id="rm-h" className="disp">Skip token #{confirm.row.tokenNo}?</h2>
             <p style={{ margin: "0 0 16px" }}>
-              <b>{confirm.row.name}</b> will leave the queue and be listed under Consulted patients as <b>skipped</b>.
+              <b>{confirm.row.name}</b> will leave the queue and be recorded as <b>skipped</b> in the Database tab.
               {serving?.tokenId === confirm.row.tokenId && nextUp ? <> The next patient, <b>#{nextUp.tokenNo} {nextUp.name}</b>, will be called.</> : null}
             </p>
             <div className="inline">
@@ -510,4 +454,3 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
 }
 
 const istDate = (ms: number) => istParts(ms).date;
-const shortDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });

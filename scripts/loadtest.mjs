@@ -139,7 +139,7 @@ async function reception(deviceNo) {
     const s = st.json.state;
     if (elapsed() - lastHistory > 10) {
       lastHistory = elapsed();
-      await staff("consulted (reception)", "/api/staff/consulted?range=7d");
+      await staff("database visits (reception)", "/api/staff/records?view=visits&range=7d");
     }
     // act about every 1.5 s, like a busy front desk
     const acts = Math.floor(rnd(0, 2.5));

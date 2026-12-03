@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import { generatePatientCode } from "../domain/patient";
 import type { ClinicSettings, Session, Slot, VisitType } from "../domain/types";
-import { QueueMovedError, type ConsultedRecord, type IssueGuard, type IssueResult, type Patient, type PatientInput, type Repository, type Token } from "./types";
+import { QueueMovedError, type PatientRecord, type VisitRecord, type IssueGuard, type IssueResult, type Patient, type PatientInput, type Repository, type Token } from "./types";
 
 /** The little database interface the repository needs. pg (production) and PGlite (tests) both fit. */
 export interface Db {
@@ -326,14 +326,27 @@ export class PostgresRepository implements Repository {
     });
   }
 
-  async listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]> {
+  async listVisits(fromDate: string, toDate: string): Promise<VisitRecord[]> {
     const rows = await this.db.query<Token & { visitDate: string; slotIdx: 0 | 1 }>(
       `select ${TOKEN_COLS}, to_char(visit_date, 'YYYY-MM-DD') as "visitDate", slot as "slotIdx"
        from tokens
-       where status in ('done', 'skipped') and visit_date between $1::date and $2::date
-       order by completed_at desc nulls last limit 20000`,
+       where visit_date between $1::date and $2::date
+       order by visit_date desc, slot desc, token_no desc limit 20000`,
       [fromDate, toDate],
     );
     return rows.map(({ visitDate, slotIdx, ...token }) => ({ token, visitDate, slotIdx }));
+  }
+
+  async listPatients(fromDate: string, toDate: string): Promise<PatientRecord[]> {
+    // "Registered on" is the clinic's calendar day (IST), whatever the database's own time zone is.
+    return this.db.query<PatientRecord>(
+      `select ${PATIENT_COLS},
+              (select count(*)::int from tokens t where t.patient_id = p.id) as visits,
+              (select to_char(max(visit_date), 'YYYY-MM-DD') from tokens t where t.patient_id = p.id) as "lastVisitDate"
+       from patients p
+       where (consent_at at time zone 'Asia/Kolkata')::date between $1::date and $2::date
+       order by consent_at desc limit 20000`,
+      [fromDate, toDate],
+    );
   }
 }
