@@ -39,6 +39,7 @@ export const ALERT_TEXT: Partial<Record<Stage, { title: string; body: string; be
   almost: { title: "You are almost up", body: "Please be in the waiting room.", beeps: 2 },
   turn: { title: "It is your turn", body: "Please go in to see Dr. Lipy Gupta.", beeps: 3 },
   held: { title: "Your token is on hold", body: "Please come to the reception desk.", beeps: 2 },
+  skipped: { title: "Your token was skipped", body: "We could not find you when your turn came. Please speak to the reception.", beeps: 1 },
 };
 const COPY = ALERT_TEXT;
 

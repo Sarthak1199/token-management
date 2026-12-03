@@ -20,6 +20,11 @@ export function hit(key: string, max: number, windowMs: number, now = Date.now()
   return true;
 }
 
+/** Has this key already used up its allowance in the window? Looks only; does not count. */
+export function isLimited(key: string, max: number, windowMs: number, now = Date.now()): boolean {
+  return (buckets.get(key) ?? []).filter((t) => now - t < windowMs).length >= max;
+}
+
 export function resetRateLimits() {
   buckets.clear();
 }

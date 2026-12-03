@@ -10,6 +10,7 @@ import { POST as nextPOST } from "@/app/api/staff/queue/next/route";
 import { POST as holdPOST } from "@/app/api/staff/queue/hold/route";
 import { POST as recallPOST } from "@/app/api/staff/queue/recall/route";
 import { POST as removePOST } from "@/app/api/staff/queue/remove/route";
+import { POST as skipPOST } from "@/app/api/staff/queue/skip/route";
 import { POST as typePOST } from "@/app/api/staff/queue/visit-type/route";
 import { POST as systemPOST } from "@/app/api/staff/system/route";
 import { PUT as settingsPUT } from "@/app/api/staff/settings/route";
@@ -109,7 +110,7 @@ describe("staff login and protection", () => {
     const codes: number[] = [];
     for (let i = 0; i < 5; i++) codes.push((await call(loginPOST, "POST", "/api/staff/login", { body: { username: DEMO_STAFF.username, password: `bad${i}` } })).status);
     delete process.env.LOGIN_RATE_LIMIT;
-    expect(codes).toEqual([401, 401, 429, 429, 429]); // the login in beforeEach counted as the first attempt
+    expect(codes).toEqual([401, 401, 401, 429, 429]); // only failed attempts count; the good login in beforeEach did not
   });
 
   it("a forged or expired cookie does not work", async () => {
@@ -219,6 +220,70 @@ describe("queue actions change what customers see", () => {
     const r = await staff(nextPOST, "POST", "/api/staff/queue/next", undefined, "2026-12-06T12:00");
     expect(r.status).toBe(409);
     expect(r.data.code).toBe("no_session");
+  });
+});
+
+describe("skip this token (no show)", () => {
+  it("skips the patient being seen: next one starts, customer is told, listed as a no show", async () => {
+    const a = await book("Did Not Come");
+    const b = await book("Next Patient");
+    await staff(nextPOST, "POST", "/api/staff/queue/next");
+    const st = await state();
+    expect(st.serving.name).toBe("Did Not Come");
+
+    const r = await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: st.serving.tokenId });
+    expect(r.status).toBe(200);
+    const after = await state();
+    expect(after.serving.name).toBe("Next Patient"); // called automatically
+    expect(after.summary.seen).toBe(0); // a no-show is not a patient attended
+
+    // the customer sees that their token was skipped, and the owner of the next token is up
+    const mine = (await pub(a.ref)).my;
+    expect(mine.stage).toBe("skipped");
+    expect(mine.status).toBe("no_show");
+    expect((await pub(b.ref)).my.stage).toBe("turn");
+
+    // listed with the consulted patients, marked as a no show
+    const list = (await (await call(consultedGET, "GET", "/api/staff/consulted", { cookie })).json()).consulted;
+    expect(list.rows.map((x: { name: string; outcome: string }) => `${x.name}:${x.outcome}`)).toEqual(["Did Not Come:no_show"]);
+  });
+
+  it("skips a held patient without calling anyone", async () => {
+    await book("One");
+    const two = await book("Two");
+    await staff(nextPOST, "POST", "/api/staff/queue/next");
+    await staff(holdPOST, "POST", "/api/staff/queue/hold"); // One held, Two serving
+    const held = (await state()).queue.find((r: { status: string }) => r.status === "held");
+    expect((await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: held.tokenId })).status).toBe(200);
+    expect((await state()).serving.name).toBe("Two");
+    expect((await pub(two.ref)).my.stage).toBe("turn");
+  });
+
+  it("a second press for the same token is refused, so nobody else is skipped", async () => {
+    await book("Patient Aa");
+    await book("Patient Bb");
+    await book("Patient Cc");
+    await staff(nextPOST, "POST", "/api/staff/queue/next");
+    const id = (await state()).serving.tokenId;
+    const [x, y] = await Promise.all([
+      staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: id }),
+      staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: id }),
+    ]);
+    expect([x.status, y.status].sort()).toEqual([200, 409]);
+    const st = await state();
+    expect(st.serving.name).toBe("Patient Bb");
+    expect(st.queue.map((r: { name: string }) => r.name)).toEqual(["Patient Cc"]);
+  });
+
+  it("only works on tokens in today's queue, needs a login, and rejects junk", async () => {
+    expect((await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: "nope" })).status).toBe(404);
+    expect((await staff(skipPOST, "POST", "/api/staff/queue/skip", {})).status).toBe(422);
+    expect((await call(skipPOST, "POST", "/api/staff/queue/skip", { body: { tokenId: "x" } })).status).toBe(401);
+    const t = await book("Finished");
+    await staff(nextPOST, "POST", "/api/staff/queue/next");
+    await staff(nextPOST, "POST", "/api/staff/queue/next"); // done
+    const done = await staff(skipPOST, "POST", "/api/staff/queue/skip", { tokenId: (await pub(t.ref)).my.ref && (await (await call(consultedGET, "GET", "/api/staff/consulted", { cookie })).json()).consulted.rows[0].tokenId });
+    expect(done.status).toBe(409); // already consulted
   });
 });
 

@@ -4,6 +4,7 @@ export function stageFor(status: TokenStatus, ahead: number, s: Pick<ClinicSetti
   if (status === "serving") return "turn";
   if (status === "held") return "held";
   if (status === "done") return "done";
+  if (status === "no_show") return "skipped";
   if (status === "left") return "left";
   if (ahead <= s.almostAhead) return "almost";
   if (ahead <= s.nearAhead) return "near";

@@ -74,7 +74,7 @@ export class MemoryRepository implements Repository {
   }
 
   // Settings
-  async getConfig() {
+  async getConfig(_opts?: { fresh?: boolean }) {
     return { settings: { ...this.settings }, slots: this.slots.map((s) => ({ ...s })) };
   }
   async ping() {}
@@ -196,11 +196,11 @@ export class MemoryRepository implements Repository {
     const sessionId = session.id;
     if (!this.sessions.has(sessionId)) this.sessions.set(sessionId, { session, lastToken: 0 });
     const entry = this.sessions.get(sessionId)!;
+    const reason = guard();
+    if (reason) return { ok: false, reason };
     const all = [...this.tokens.values()].filter((t) => t.sessionId === sessionId);
     const active = all.find((t) => t.patientId === patientId && ["waiting", "serving", "held"].includes(t.status));
     if (active) return { ok: true, token: { ...active }, existing: true };
-    const reason = guard();
-    if (reason) return { ok: false, reason };
     entry.lastToken += 1;
     const t = this.newToken(sessionId, entry.lastToken, patientId, now);
     const p = this.patients.get(patientId);
@@ -244,7 +244,7 @@ export class MemoryRepository implements Repository {
   async listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]> {
     const out: ConsultedRecord[] = [];
     for (const t of this.tokens.values()) {
-      if (t.status !== "done") continue;
+      if (t.status !== "done" && t.status !== "no_show") continue;
       const s = this.sessions.get(t.sessionId)?.session;
       if (!s || s.visitDate < fromDate || s.visitDate > toDate) continue;
       out.push({ token: { ...t }, visitDate: s.visitDate, slotIdx: s.slotIdx });
@@ -282,11 +282,11 @@ export class MemoryRepository implements Repository {
     return { ...t };
   }
 
-  async removeToken(tokenId: string, now: number) {
+  async removeToken(tokenId: string, now: number, as: "left" | "no_show" = "left") {
     const t = this.tokens.get(tokenId);
-    if (!t || t.status === "done" || t.status === "left") return null;
+    if (!t || t.status === "done" || t.status === "left" || t.status === "no_show") return null;
     const wasServing = t.status === "serving";
-    t.status = "left";
+    t.status = as;
     t.completedAt = now;
     if (wasServing) this.startNext(t.sessionId, now);
     return { ...t };

@@ -25,11 +25,11 @@ export function cleanConnectionString(url: string): string {
   }
 }
 
-/** Connection pool for Supabase. Kept small: serverless servers each open their own. */
+/** Connection pool for Supabase. Serverless servers each open their own, so it stays modest. */
 export function createPgPoolDb(connectionString: string): Db {
   const pool = new Pool({
     connectionString: cleanConnectionString(connectionString),
-    max: Number(process.env.DATABASE_POOL_MAX ?? 3),
+    max: Number(process.env.DATABASE_POOL_MAX ?? 8),
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 8_000,
     // Supabase requires SSL. Its pooler certificate is not in Node's default store.
@@ -119,8 +119,31 @@ const SETTING_COLUMNS: Record<keyof ClinicSettings, string> = {
 const isUnique = (e: unknown, constraint?: string) =>
   typeof e === "object" && e !== null && (e as { code?: string }).code === "23505" && (!constraint || String((e as { constraint?: string }).constraint ?? "").includes(constraint));
 
+type Config = { settings: ClinicSettings; slots: Slot[] };
+
 export class PostgresRepository implements Repository {
-  constructor(private db: Db) {}
+  /**
+   * Every round trip to the database costs time, and pages refresh every few seconds. So two things
+   * that rarely change are remembered briefly: the clinic settings and hours (changes made through
+   * this server show at once; on other servers within `configCacheMs`), and patient details.
+   */
+  private config: { at: number; value: Config } | null = null;
+  private people = new Map<string, { at: number; value: Patient }>();
+  private readonly configCacheMs: number;
+  private readonly patientCacheMs: number;
+
+  constructor(
+    private db: Db,
+    opts: { configCacheMs?: number; patientCacheMs?: number } = {},
+  ) {
+    this.configCacheMs = opts.configCacheMs ?? Number(process.env.CONFIG_CACHE_MS ?? 3000);
+    this.patientCacheMs = opts.patientCacheMs ?? Number(process.env.PATIENT_CACHE_MS ?? 20_000);
+  }
+
+  private remember(p: Patient) {
+    if (this.people.size > 500) this.people.clear();
+    this.people.set(p.id, { at: Date.now(), value: p });
+  }
 
   async ping() {
     await this.db.query("select 1");
@@ -128,7 +151,14 @@ export class PostgresRepository implements Repository {
 
   // ---------- Settings ----------
 
-  async getConfig() {
+  async getConfig(opts: { fresh?: boolean } = {}): Promise<Config> {
+    if (!opts.fresh && this.config && Date.now() - this.config.at < this.configCacheMs) return this.config.value;
+    const value = await this.readConfig();
+    this.config = { at: Date.now(), value };
+    return value;
+  }
+
+  private async readConfig(): Promise<Config> {
     const [row] = await this.db.query<{ settings: SettingsRow | null; slots: Slot[] }>(`
       select
         (select row_to_json(s) from clinic_settings s where id = 1) as settings,
@@ -143,10 +173,12 @@ export class PostgresRepository implements Repository {
       const sets = entries.map(([k], i) => `${SETTING_COLUMNS[k as keyof ClinicSettings]} = $${i + 1}`).join(", ");
       await this.db.query(`update clinic_settings set ${sets}, updated_at = now() where id = 1`, entries.map(([, v]) => v));
     }
-    return (await this.getConfig()).settings;
+    this.config = null;
+    return (await this.getConfig({ fresh: true })).settings;
   }
 
   async setSlots(slots: Slot[]) {
+    this.config = null;
     await this.db.tx(async (q) => {
       await q.query("delete from schedule_slots");
       if (!slots.length) return;
@@ -165,12 +197,18 @@ export class PostgresRepository implements Repository {
   }
 
   async getById(id: string) {
-    return (await this.db.query<PatientRow>(`select ${PATIENT_COLS} from patients where id = $1`, [id]))[0] ?? null;
+    const hit = this.people.get(id);
+    if (hit && Date.now() - hit.at < this.patientCacheMs) return hit.value;
+    const p = (await this.db.query<PatientRow>(`select ${PATIENT_COLS} from patients where id = $1`, [id]))[0] ?? null;
+    if (p) this.remember(p);
+    return p;
   }
 
   async getPatients(ids: string[]) {
     if (!ids.length) return [];
-    return this.db.query<PatientRow>(`select ${PATIENT_COLS} from patients where id = any($1::uuid[])`, [ids]);
+    const rows = await this.db.query<PatientRow>(`select ${PATIENT_COLS} from patients where id = any($1::uuid[])`, [ids]);
+    rows.forEach((p) => this.remember(p));
+    return rows;
   }
 
   async upsertByPhone(phoneE164: string, input: PatientInput, now: number): Promise<Patient> {
@@ -198,6 +236,7 @@ export class PostgresRepository implements Repository {
             input.gender !== undefined,
           ],
         );
+        this.remember(row);
         return row;
       } catch (e) {
         if (!isUnique(e, "patient_code")) throw e;
@@ -225,34 +264,55 @@ export class PostgresRepository implements Repository {
     return (await this.db.query<TokenRow>(`select ${TOKEN_COLS} from tokens where id = $1`, [id]))[0] ?? null;
   }
 
+  /**
+   * Issue the next token with ONE database statement (one round trip, atomic):
+   *  - the session row is created or its counter bumped (this also locks it, so two patients tapping at
+   *    the same instant queue up here and get consecutive numbers),
+   *  - the token is inserted with that number,
+   *  - the patient's visit count and the audit entry are written.
+   * If the patient already holds an active token, the unique index refuses the insert, the whole
+   * statement is undone (the counter is not wasted), and the existing token is returned.
+   */
   async issueToken(session: Session, patientId: string, now: number, guard: IssueGuard): Promise<IssueResult> {
-    return this.db.tx(async (q) => {
-      // Create the session row if needed and lock it. Two patients tapping at the same instant
-      // queue up here, so they can never get the same number.
-      await q.query(
-        `insert into sessions (id, visit_date, slot_idx, opens_at, closes_at)
-         values ($1, $2::date, $3, to_timestamp($4::float8 / 1000.0), to_timestamp($5::float8 / 1000.0))
-         on conflict (id) do update set closes_at = excluded.closes_at, opens_at = excluded.opens_at`,
-        [session.id, session.visitDate, session.slotIdx, session.opensAt, session.closesAt],
-      );
+    const reason = guard();
+    if (reason) return { ok: false, reason };
+    // The very first patients of a session can race to create its row; the loser is simply retried
+    // (by then the row exists). A deadlock, which the database resolves by cancelling one side, is too.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.issueOnce(session, patientId, now);
+      } catch (e) {
+        if (attempt < 3 && (isUnique(e, "sessions_visit_date_slot_idx_key") || (e as { code?: string }).code === "40P01")) continue;
+        if (!isUnique(e, "one_active_token_per_patient")) throw e;
+        const [existing] = await this.db.query<TokenRow>(`select ${TOKEN_COLS} from tokens where session_id = $1 and patient_id = $2 and status in ${PENDING}`, [session.id, patientId]);
+        if (!existing) throw e;
+        return { ok: true, token: existing, existing: true };
+      }
+    }
+  }
 
-      const existing = (await q.query<TokenRow>(`select ${TOKEN_COLS} from tokens where session_id = $1 and patient_id = $2 and status in ${PENDING}`, [session.id, patientId]))[0];
-      if (existing) return { ok: true as const, token: existing, existing: true };
-
-      const reason = guard();
-      if (reason) return { ok: false as const, reason };
-
-      const [token] = await q.query<TokenRow>(
-        `with n as (update sessions set last_token = last_token + 1 where id = $1 returning last_token)
+  private async issueOnce(session: Session, patientId: string, now: number): Promise<IssueResult> {
+    const [token] = await this.db.query<TokenRow>(
+      `with s as (
+         insert into sessions (id, visit_date, slot_idx, opens_at, closes_at, last_token)
+         values ($1, $2::date, $3, to_timestamp($4::float8 / 1000.0), to_timestamp($5::float8 / 1000.0), 1)
+         on conflict (id) do update set last_token = sessions.last_token + 1, opens_at = excluded.opens_at, closes_at = excluded.closes_at
+         returning last_token
+       ), t as (
          insert into tokens (session_id, token_no, patient_id, position, issued_at)
-         select $1, n.last_token, $2::uuid, n.last_token, to_timestamp($3::float8 / 1000.0) from n
-         returning ${TOKEN_COLS}`,
-        [session.id, patientId, now],
-      );
-      await q.query(`update patients set visits_count = visits_count + 1, last_visit_at = to_timestamp($2::float8 / 1000.0) where id = $1`, [patientId, now]);
-      await logEvent(q, token.id, "patient", "booked");
-      return { ok: true as const, token, existing: false };
-    });
+         select $1, s.last_token, $6::uuid, s.last_token, to_timestamp($7::float8 / 1000.0) from s
+         returning ${TOKEN_COLS}
+       ), p as (
+         update patients set visits_count = visits_count + 1, last_visit_at = to_timestamp($7::float8 / 1000.0)
+         where id = $6::uuid and exists (select 1 from t) returning 1
+       ), e as (
+         insert into token_events (token_id, actor, action) select id, 'patient', 'booked' from t returning 1
+       )
+       select * from t`,
+      [session.id, session.visitDate, session.slotIdx, session.opensAt, session.closesAt, patientId, now],
+    );
+    this.people.delete(patientId); // visit count changed
+    return { ok: true, token, existing: false };
   }
 
   async setStatus(tokenId: string, status: TokenStatus, now: number) {
@@ -342,16 +402,16 @@ export class PostgresRepository implements Repository {
     });
   }
 
-  async removeToken(tokenId: string, now: number) {
+  async removeToken(tokenId: string, now: number, as: "left" | "no_show" = "left") {
     if (!isUuid(tokenId)) return null;
     return this.db.tx(async (q) => {
       const sessionId = (await q.query<{ session_id: string }>("select session_id from tokens where id = $1", [tokenId]))[0]?.session_id;
       if (!sessionId) return null;
       await this.lock(q, sessionId);
       const before = (await q.query<{ status: TokenStatus }>("select status from tokens where id = $1", [tokenId]))[0];
-      if (!before || before.status === "done" || before.status === "left") return null;
-      const [t] = await q.query<TokenRow>(`update tokens set status = 'left', completed_at = to_timestamp($2::float8 / 1000.0) where id = $1 returning ${TOKEN_COLS}`, [tokenId, now]);
-      await logEvent(q, tokenId, "staff", "removed");
+      if (!before || before.status === "done" || before.status === "left" || before.status === "no_show") return null;
+      const [t] = await q.query<TokenRow>(`update tokens set status = $3, completed_at = to_timestamp($2::float8 / 1000.0) where id = $1 returning ${TOKEN_COLS}`, [tokenId, now, as]);
+      await logEvent(q, tokenId, "staff", as === "no_show" ? "skipped_no_show" : "removed");
       if (before.status === "serving") await this.startNext(q, sessionId, now);
       return t;
     });
@@ -361,7 +421,7 @@ export class PostgresRepository implements Repository {
     const rows = await this.db.query<TokenRow & { visitDate: string; slotIdx: 0 | 1 }>(
       `select ${TOKEN_COLS_T}, to_char(s.visit_date, 'YYYY-MM-DD') as "visitDate", s.slot_idx as "slotIdx"
        from tokens t join sessions s on s.id = t.session_id
-       where t.status = 'done' and s.visit_date between $1::date and $2::date
+       where t.status in ('done', 'no_show') and s.visit_date between $1::date and $2::date
        order by t.completed_at desc nulls last limit 20000`,
       [fromDate, toDate],
     );

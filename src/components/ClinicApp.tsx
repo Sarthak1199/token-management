@@ -48,7 +48,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
   const [clock, setClock] = useState(initial.serverNow);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<{ kind: "remove"; row: StaffRow } | { kind: "next"; servingId: string | null } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: "remove"; row: StaffRow } | { kind: "skip"; row: Pick<StaffRow, "tokenId" | "tokenNo" | "name"> } | { kind: "next"; servingId: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => toDraft(initial));
   const [saveNote, setSaveNote] = useState("");
@@ -294,6 +294,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
               <div className="actbtns">
                 <button className="btn big" disabled={busy || !s.active || (!serving && !nextUp)} onClick={() => setConfirm({ kind: "next", servingId: serving?.tokenId ?? null })}>{serving ? "Done, call next" : "Call next"}</button>
                 <button className="btn ghost big" disabled={busy || !serving} onClick={() => act("/api/staff/queue/hold", { servingId: serving?.tokenId ?? null })}>Hold this token</button>
+                <button className="btn danger big" disabled={busy || !serving} onClick={() => serving && setConfirm({ kind: "skip", row: serving })}>Skip this token</button>
               </div>
             </section>
 
@@ -370,7 +371,10 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
                         </td>
                         <td>
                           {r.status === "held" ? (
-                            <button className="btn small" disabled={busy} onClick={() => act("/api/staff/queue/recall", { tokenId: r.tokenId })}>Put back at front</button>
+                            <div className="inline">
+                              <button className="btn small" disabled={busy} onClick={() => act("/api/staff/queue/recall", { tokenId: r.tokenId })}>Put back at front</button>
+                              <button className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "skip", row: r })}>No show</button>
+                            </div>
                           ) : (
                             <button className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "remove", row: r })}>Remove</button>
                           )}
@@ -400,10 +404,10 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
               <div className="scroll">
                 <table className="tbl">
                   <thead>
-                    <tr><th>Date</th><th>Time</th><th>Token</th><th>Patient</th><th>Patient ID</th><th>Visit</th></tr>
+                    <tr><th>Date</th><th>Time</th><th>Token</th><th>Patient</th><th>Patient ID</th><th>Visit</th><th>Status</th></tr>
                   </thead>
                   <tbody>
-                    {consulted && consulted.rows.length === 0 && <tr><td colSpan={6} className="muted">No consultations finished in this period.</td></tr>}
+                    {consulted && consulted.rows.length === 0 && <tr><td colSpan={7} className="muted">No consultations finished in this period.</td></tr>}
                     {consulted?.rows.slice((hPage - 1) * PAGE_SIZE, hPage * PAGE_SIZE).map((r) => (
                       <tr key={r.tokenId}>
                         <td className="num">{shortDate(r.visitDate)}</td>
@@ -412,6 +416,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
                         <td>{r.name}<div className="muted num" style={{ fontSize: 13 }}>{r.phone}{(r.age !== null || r.gender) && <> · {[r.age !== null ? `${r.age} yrs` : null, r.gender].filter(Boolean).join(", ")}</>}</div></td>
                         <td className="num">{r.patientCode}</td>
                         <td>{r.visitType}</td>
+                        <td>{r.outcome === "no_show" ? <span className="tag bad">No show</span> : <span className="tag good">Consulted</span>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -489,6 +494,19 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
             <div className="inline">
               <button className="btn ghost" autoFocus onClick={() => setConfirm(null)}>Cancel</button>
               <button className="btn danger" onClick={async () => { const id = confirm.row.tokenId; setConfirm(null); await act("/api/staff/queue/remove", { tokenId: id }); }}>Remove</button>
+            </div>
+          </>
+        )}
+        {confirm?.kind === "skip" && (
+          <>
+            <h2 id="rm-h" className="disp">Skip token #{confirm.row.tokenNo}?</h2>
+            <p style={{ margin: "0 0 16px" }}>
+              <b>{confirm.row.name}</b> did not show up. They will leave the queue and be listed under Consulted patients as a <b>no show</b>.
+              {serving?.tokenId === confirm.row.tokenId && nextUp ? <> The next patient, <b>#{nextUp.tokenNo} {nextUp.name}</b>, will be called.</> : null}
+            </p>
+            <div className="inline">
+              <button className="btn ghost" autoFocus onClick={() => setConfirm(null)}>Cancel</button>
+              <button className="btn danger" onClick={async () => { const id = confirm.row.tokenId; setConfirm(null); await act("/api/staff/queue/skip", { tokenId: id }); }}>Yes, skip</button>
             </div>
           </>
         )}

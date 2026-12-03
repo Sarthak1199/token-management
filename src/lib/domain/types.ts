@@ -1,5 +1,6 @@
 export type VisitType = "Consult" | "Follow-up" | "Procedure";
-export type TokenStatus = "waiting" | "serving" | "held" | "done" | "left";
+/** no_show: did not show up when called; skipped by reception. */
+export type TokenStatus = "waiting" | "serving" | "held" | "done" | "left" | "no_show";
 export type Gender = "Female" | "Male" | "Other" | "Prefer not to say";
 
 export const VISIT_TYPES: VisitType[] = ["Consult", "Follow-up", "Procedure"];
@@ -13,7 +14,7 @@ export type BookingState =
   | "bookings_stopped"
   | "paused";
 
-export type Stage = "waiting" | "near" | "almost" | "turn" | "held" | "done";
+export type Stage = "waiting" | "near" | "almost" | "turn" | "held" | "done" | "skipped";
 
 /** One opening-time row. day: 0 = Monday. */
 export type Slot = {

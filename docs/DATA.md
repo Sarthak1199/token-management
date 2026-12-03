@@ -19,8 +19,8 @@ erDiagram
 | `schedule_slots` | One opening timing of a weekday (max two a day) | `day_of_week` 0 = Monday to 6, `slot_idx` 0 or 1, `opens`, `closes` (closes must be after opens). Unique per day and slot. |
 | `patients` | A registered person | `id` (uuid), `patient_code` (`LG-12345`, unique), `full_name`, `phone_e164` (unique, `+91` and a mobile starting 6-9), `age` 0-120 (optional), `gender` (optional), `consent_at`, `marketing_consent`, `visits_count`, `first_registered_at`, `last_visit_at` |
 | `sessions` | One clinic timing on one date, created when its first token is issued | `id` like `2026-12-02#0`, `visit_date`, `slot_idx`, `opens_at`, `closes_at`, `last_token` (the counter that hands out numbers). Unique per date and slot. |
-| `tokens` | One patient's place in one session's queue | `id`, `session_id` -> sessions, `token_no`, `patient_id` -> patients, `visit_type` (Consult / Follow-up / Procedure), `status` (waiting / serving / held / done / left), `position` (queue order), `issued_at`, `called_at`, `completed_at`, `source` |
-| `token_events` | One thing that happened to a token | `token_id` -> tokens, `actor` (patient / staff), `action` (booked, called, held, put_back_at_front, removed, visit_type, done, left_queue), `at`, `meta` |
+| `tokens` | One patient's place in one session's queue | `id`, `session_id` -> sessions, `token_no`, `patient_id` -> patients, `visit_type` (Consult / Follow-up / Procedure), `status` (waiting / serving / held / done / left / no_show), `position` (queue order), `issued_at`, `called_at`, `completed_at`, `source` |
+| `token_events` | One thing that happened to a token | `token_id` -> tokens, `actor` (patient / staff), `action` (booked, called, held, put_back_at_front, removed, skipped_no_show, visit_type, done, left_queue), `at`, `meta` |
 
 Deleting a patient deletes their tokens; deleting a session deletes its tokens; audit rows keep their text but lose the link (`on delete set null`).
 

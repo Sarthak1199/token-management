@@ -176,9 +176,16 @@ export async function removeToken(repo: Repository, tokenId: string, now: number
   if (!ok) throw new StaffError("cannot_remove", "That token has already finished.", 409);
 }
 
+/** Skip a token: the patient did not show up. They move to the consulted list as a "no show". */
+export async function skipToken(repo: Repository, tokenId: string, now: number) {
+  const t = await tokenInSession(repo, tokenId, now);
+  const ok = await repo.removeToken(t.id, now, "no_show");
+  if (!ok) throw new StaffError("cannot_skip", "That token has already finished.", 409);
+}
+
 export async function setVisitType(repo: Repository, tokenId: string, type: VisitType, now: number) {
   const t = await tokenInSession(repo, tokenId, now);
-  if ((["done", "left"] as TokenStatus[]).includes(t.status)) throw new StaffError("cannot_change", "That token has already finished.", 409);
+  if ((["done", "left", "no_show"] as TokenStatus[]).includes(t.status)) throw new StaffError("cannot_change", "That token has already finished.", 409);
   await repo.setVisitType(tokenId, type);
 }
 
@@ -229,6 +236,8 @@ export function slotsFromSchedule(input: z.infer<typeof scheduleSchema>): Slot[]
 
 export type ConsultedRow = {
   tokenId: string;
+  /** "consulted" (seen by the doctor) or "no_show" (skipped because they did not show up). */
+  outcome: "consulted" | "no_show";
   tokenNo: number;
   visitDate: string;
   name: string;
@@ -279,6 +288,7 @@ export async function buildConsulted(repo: Repository, q: z.infer<typeof consult
       const p = people.get(t.patientId);
       return {
         tokenId: t.id,
+        outcome: t.status === "no_show" ? "no_show" : "consulted",
         tokenNo: t.tokenNo,
         visitDate,
         name: p?.fullName ?? "",

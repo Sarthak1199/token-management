@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { firstName, ageSchema, genderSchema, nameSchema, normalisePhone } from "../domain/patient";
+import { ageSchema, genderSchema, nameSchema, normalisePhone } from "../domain/patient";
 import type { BookingState } from "../domain/types";
 import type { Repository } from "../repo/types";
 import { hit, limits } from "./ratelimit";
@@ -38,8 +38,9 @@ export async function lookupPhone(repo: Repository, phoneRaw: string, ip: string
   const phone = normalisePhone(phoneRaw);
   if (!phone) return { error: { code: "bad_phone", message: "Enter a 10 digit mobile number", status: 400 } satisfies BookError };
   const patient = await repo.findByPhone(phone);
-  // First name only. Without OTP anyone could look a number up, so nothing else leaks.
-  return { returning: !!patient, firstName: patient ? firstName(patient.fullName) : null };
+  // Without OTP anyone could try any number, so this says nothing about the person: only whether
+  // the number is already registered. The first name is shown after booking, to the owner of the token.
+  return { returning: !!patient };
 }
 
 const tooMany = (): BookError => ({ code: "rate_limited", message: "Too many attempts. Please try again in a few minutes.", status: 429 });
@@ -61,8 +62,8 @@ export async function bookToken(repo: Repository, raw: unknown, ip: string, now:
   if (!phone) return { error: { code: "bad_phone", message: "Enter a 10 digit mobile number", status: 400 } satisfies BookError };
   if (!hit(`book:phone:${phone}`, max, windowMs, now)) return { error: tooMany() };
 
-  const existing = await repo.findByPhone(phone);
-  const { result, session, queue } = await resolveNow(repo, now);
+  // Independent reads, started together. Settings are read fresh: a booking must see a switch-off at once.
+  const [existing, { result, session, queue }] = await Promise.all([repo.findByPhone(phone), resolveNow(repo, now, { fresh: true })]);
   const closed = (state: BookingState) => ({ error: { code: state, message: closedMessages[state] || closedMessages.day_closed, status: 409 } satisfies BookError });
 
   // Already in the queue, being seen, or on hold: one token at a time per phone number.

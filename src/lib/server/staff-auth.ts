@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { readCookie } from "./cookies";
 import { signingSecret } from "./secrets";
 
 /**
@@ -73,15 +74,6 @@ export function verifySession(value: string | null | undefined, now = Date.now()
   const [exp, sig] = value.split(".");
   if (!exp || !sig || !/^\d+$/.test(exp) || Number(exp) < now) return false;
   return safeEqual(sig, sign(exp));
-}
-
-export function readCookie(header: string | null, name: string): string | null {
-  const raw = (header ?? "")
-    .split(";")
-    .map((c) => c.trim())
-    .find((c) => c.startsWith(`${name}=`))
-    ?.slice(name.length + 1);
-  return raw ? decodeURIComponent(raw) : null;
 }
 
 export const isStaffRequest = (req: Request) => verifySession(readCookie(req.headers.get("cookie"), STAFF_COOKIE));

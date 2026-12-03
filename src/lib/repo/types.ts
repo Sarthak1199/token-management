@@ -44,8 +44,12 @@ export type PatientInput = {
 };
 
 export interface SettingsRepository {
-  /** Settings and the weekly schedule in one read. */
-  getConfig(): Promise<{ settings: ClinicSettings; slots: Slot[] }>;
+  /**
+   * Settings and the weekly schedule in one read. The database version may answer from a copy a few
+   * seconds old (they change rarely, and pages read them constantly); pass `fresh` where a stale
+   * answer would matter, such as when issuing a token.
+   */
+  getConfig(opts?: { fresh?: boolean }): Promise<{ settings: ClinicSettings; slots: Slot[] }>;
   updateSettings(patch: Partial<ClinicSettings>): Promise<ClinicSettings>;
   /** Replace the whole weekly schedule. */
   setSlots(slots: Slot[]): Promise<void>;
@@ -79,23 +83,27 @@ export interface QueueRepository {
   listTokensForDate(date: string): Promise<Token[]>;
   getToken(id: string): Promise<Token | null>;
   /**
-   * Atomic. Creates the session row if needed. If the patient already holds an active token in
-   * the session, return it. Otherwise run `guard`; if it returns a reason, reject; else issue
-   * the next number.
+   * Atomic. Run `guard` first; if it returns a reason, reject. Otherwise create the session row if
+   * needed and issue the next number. If the patient already holds an active token in the session
+   * (two requests racing), that token is returned instead of a second one.
    */
   issueToken(session: Session, patientId: string, now: number, guard: IssueGuard): Promise<IssueResult>;
   setStatus(tokenId: string, status: TokenStatus, now: number): Promise<Token | null>;
   setVisitType(tokenId: string, type: VisitType): Promise<Token | null>;
   /** Done, call next: finish the serving token and start the first waiting one. */
   callNext(sessionId: string, now: number, expectedServingId?: string | null): Promise<Token | null>;
-  /** Finished consultations (status "done") of sessions held between two IST dates, inclusive. */
+  /** Finished consultations and no-shows (status "done" or "no_show") of sessions held between two IST dates, inclusive. */
   listConsulted(fromDate: string, toDate: string): Promise<ConsultedRecord[]>;
   /** Hold the serving token and start the next waiting one. */
   holdServing(sessionId: string, now: number, expectedServingId?: string | null): Promise<Token | null>;
   /** Put a held token back at the front of the waiting line. */
   putBackAtFront(tokenId: string): Promise<Token | null>;
-  /** Staff removes a token (status "left"). If it was being served, the next one starts. */
-  removeToken(tokenId: string, now: number): Promise<Token | null>;
+  /**
+   * Staff takes a token out of the queue. "left" = removed (not in any list); "no_show" = skipped
+   * because the patient did not show up (listed with the consulted patients). If it was being
+   * served, the next one starts. Returns null if the token had already finished.
+   */
+  removeToken(tokenId: string, now: number, as?: "left" | "no_show"): Promise<Token | null>;
 }
 
 export type Repository = SettingsRepository & PatientRepository & QueueRepository & {

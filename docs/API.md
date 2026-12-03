@@ -42,13 +42,14 @@ Every route: 401 without a valid login, 403 if the request comes from another we
 | `POST /api/staff/queue/next` `{servingId?}` | Done, call next. Before opening, the first call starts the session. Send the token ID the screen saw being served (or `null`). The check runs inside the same locked database step as the change, so two presses at the same instant cannot both go through: one succeeds, the other gets 409 `stale`. |
 | `POST /api/staff/queue/hold` `{servingId?}` | Hold the token being served; the next one starts. Same `servingId` guard. |
 | `POST /api/staff/queue/recall` `{tokenId}` | Put a held token back at the front. |
-| `POST /api/staff/queue/remove` `{tokenId}` | Remove a token (the screen asks for confirmation first). |
+| `POST /api/staff/queue/remove` `{tokenId}` | Remove a token (the screen asks for confirmation first). It disappears from the queue and from every list. |
+| `POST /api/staff/queue/skip` `{tokenId}` | Skip a token: the patient did not show up. If they were being seen, the next patient is called. They are listed with the consulted patients as a no show, and the customer sees "Your token was skipped". |
 | `POST /api/staff/queue/visit-type` `{tokenId, visitType}` | Consult, Follow-up or Procedure. Changes wait estimates. |
 | `POST /api/staff/system` `{on}` | Token system On/Off. Off blocks new tokens; places in the queue are kept. |
 | `PUT /api/staff/settings` | `bookingOpenLeadMin`, `bookingStopLeadMin`: 0, 15, 30, 45, 60, 90 or 120. |
 | `PUT /api/staff/schedule` `{days:[{day, rows:[{opens, closes}]}]}` | Weekly opening times, day 0 = Monday, up to two rows a day. |
 | `GET /api/staff/qr?format=png\|svg&download=1` | The permanent QR for `NEXT_PUBLIC_SITE_URL`. The screen shows the SVG and offers the PNG download. |
-| `GET /api/staff/consulted?range=today\|7d\|30d\|custom&from=&to=` | Patients whose consultation is finished (default today). `7d` and `30d` include today. Custom takes `from` and `to` as `YYYY-MM-DD`, up to one year, newest first, at most 500 rows (`total` and `truncated` say if there are more). Returns name, phone, patient ID, age, gender, visit type, booked time, consulted from and to, and minutes with the doctor. |
+| `GET /api/staff/consulted?range=today\|7d\|30d\|custom&from=&to=` | Patients whose consultation is finished, and no-shows (default today). `7d` and `30d` include today. Custom takes `from` and `to` as `YYYY-MM-DD`, up to one year, newest first, at most 500 rows (`total` and `truncated` say if there are more). Each row has `outcome`: `consulted` or `no_show`. Returns name, phone, patient ID, age, gender, visit type, booked time, consulted from and to, and minutes with the doctor. |
 
 ## Rules both sides share
 

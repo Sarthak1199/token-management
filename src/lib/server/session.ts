@@ -23,12 +23,12 @@ export type Resolved = {
  * A session that is past its closing time but still has patients waiting, serving or on hold
  * stays running, so reception can finish the queue after closing time.
  */
-export async function resolveNow(repo: Repository, now: number): Promise<Resolved> {
-  const { settings, slots } = await repo.getConfig();
-
-  // One read for everything that happened today; sessions and queues are worked out from it.
+export async function resolveNow(repo: Repository, now: number, opts: { fresh?: boolean } = {}): Promise<Resolved> {
+  // Two independent reads, started together: the clinic settings and everything that happened today.
+  // Sessions and queues are worked out from them.
   const today = istParts(now).date;
-  let todays = await repo.listTokensForDate(today);
+  const [{ settings, slots }, firstRead] = await Promise.all([repo.getConfig(opts), repo.listTokensForDate(today)]);
+  let todays = firstRead;
 
   // A session past its closing time that still has patients stays running, so the queue can be finished.
   const ended = sessionsOnDate(slots, today)

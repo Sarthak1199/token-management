@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageSchema, firstName, generatePatientCode, genderSchema, normalisePhone } from "@/lib/domain/patient";
+import { ageSchema, nameSchema, generatePatientCode, genderSchema, normalisePhone } from "@/lib/domain/patient";
 
 describe("phone", () => {
   it.each([
@@ -30,6 +30,15 @@ describe("age and gender", () => {
   });
 });
 
+describe("names", () => {
+  it("accepts ordinary names, including accents and other scripts", () => {
+    for (const n of ["Asha Verma", "José Álvarez", "प्रिया शर्मा", "O'Brien-Smith Jr."]) expect(nameSchema.safeParse(n).success, n).toBe(true);
+  });
+  it("refuses control characters such as a null byte, tabs and line breaks", () => {
+    for (const n of ["a\u0000b", "Asha\nVerma", "Asha\tVerma", "\u0007bell", "x\u007fy"]) expect(nameSchema.safeParse(n).success, JSON.stringify(n)).toBe(false);
+  });
+});
+
 describe("patient code", () => {
   it("has the LG- format", () => expect(generatePatientCode(() => false)).toMatch(/^LG-\d{5}$/));
   it("is unique even when random collides", () => {
@@ -41,5 +50,4 @@ describe("patient code", () => {
     const b = generatePatientCode((c) => used.has(c), rand);
     expect(a).not.toBe(b);
   });
-  it("first name only", () => expect(firstName("  Priya  Kumari Sharma ")).toBe("Priya"));
 });

@@ -94,12 +94,17 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     expect((await book("Second")).tokenNo).toBe(2);
   });
 
-  it("refuses when the guard says so, but still returns a token the patient already holds", async () => {
+  it("refuses when the guard says so, and returns the same token if the same patient races themselves", async () => {
     const p = await person();
     expect(await repo.issueToken(SESSION, p.id, NOW, () => "paused")).toEqual({ ok: false, reason: "paused" });
     expect(await repo.listTokens(SESSION.id)).toHaveLength(0);
-    await repo.issueToken(SESSION, p.id, NOW, allow);
-    expect(await repo.issueToken(SESSION, p.id, NOW, () => "paused")).toMatchObject({ ok: true, existing: true });
+    const first = await repo.issueToken(SESSION, p.id, NOW, allow);
+    const second = await repo.issueToken(SESSION, p.id, NOW, allow); // two taps at once
+    expect(second).toMatchObject({ ok: true, existing: true });
+    expect(second.ok && second.token.id).toBe(first.ok && first.token.id);
+    expect(await repo.listTokens(SESSION.id)).toHaveLength(1);
+    // the refused second attempt did not waste a number
+    expect((await book("Next")).tokenNo).toBe(2);
   });
 
   it("30 patients booking at once get 30 different numbers", async () => {
@@ -157,6 +162,38 @@ describe.each([["memory"], ["postgres"]] as const)("repository contract: %s", (k
     await expect(repo.callNext(SESSION.id, NOW, null)).rejects.toBeInstanceOf(QueueMovedError);
     const statuses = (await repo.listTokens(SESSION.id)).map((t) => `${t.tokenNo}:${t.status}`).sort();
     expect(statuses).toEqual(["1:done", "2:serving", "3:waiting"]); // nobody was skipped
+  });
+
+  it("skip (no show): leaves the queue, the next patient starts, and the patient is listed as a no show", async () => {
+    const [a, b, c] = [await book("A"), await book("B"), await book("C")];
+    await repo.callNext(SESSION.id, NOW); // A is being seen
+    const skipped = await repo.removeToken(a.id, NOW + 60_000, "no_show");
+    expect(skipped).toMatchObject({ status: "no_show", completedAt: NOW + 60_000 });
+    const st = Object.fromEntries((await repo.listTokens(SESSION.id)).map((t) => [t.tokenNo, t.status]));
+    expect(st).toEqual({ 1: "no_show", 2: "serving", 3: "waiting" }); // B started, C untouched
+
+    // a held patient can be skipped too, without starting anyone
+    await repo.holdServing(SESSION.id, NOW); // B held, C serving
+    expect((await repo.removeToken(b.id, NOW, "no_show"))?.status).toBe("no_show");
+    expect((await repo.listTokens(SESSION.id)).find((t) => t.id === c.id)?.status).toBe("serving");
+
+    // already finished tokens cannot be skipped again; a skipped token cannot be removed or put back
+    expect(await repo.removeToken(a.id, NOW, "no_show")).toBeNull();
+    expect(await repo.removeToken(a.id, NOW)).toBeNull();
+    expect(await repo.putBackAtFront(a.id)).toBeNull();
+
+    // listed with the consulted patients, as no shows
+    await repo.callNext(SESSION.id, NOW + 120_000); // C done
+    const rows = await repo.listConsulted(WED, WED);
+    expect(rows.map((r) => `${r.token.tokenNo}:${r.token.status}`).sort()).toEqual(["1:no_show", "2:no_show", "3:done"]);
+  });
+
+  it("a patient who was skipped can book again", async () => {
+    const p = await person();
+    const first = await repo.issueToken(SESSION, p.id, NOW, allow);
+    if (!first.ok) throw new Error("setup");
+    await repo.removeToken(first.token.id, NOW, "no_show");
+    expect(await repo.issueToken(SESSION, p.id, NOW, allow)).toMatchObject({ ok: true, existing: false, token: { tokenNo: 2 } });
   });
 
   it("hold with nobody serving does nothing; call next from an empty queue does nothing", async () => {
@@ -244,6 +281,14 @@ describe("postgres database rules", () => {
     await repo.callNext(session.id, NOW);
     const rows = await pgDb.db.query<{ actor: string; action: string }>("select actor, action from token_events order by id");
     expect(rows.map((x) => `${x.actor}:${x.action}`)).toEqual(["patient:booked", "staff:called", "staff:visit_type", "staff:done"]);
+  });
+
+  it("the migrated database accepts no_show and still refuses made-up statuses", async () => {
+    const repo = pgDb.repo;
+    const a = await repo.upsertByPhone("+919810000044", { fullName: "Status" }, NOW);
+    await repo.issueToken(session, a.id, NOW, () => null);
+    await pgDb.db.query("update tokens set status = 'no_show'");
+    await expect(pgDb.db.query("update tokens set status = 'gone'")).rejects.toThrow(/tokens_status_check|check constraint/);
   });
 
   it("deleting a patient removes their tokens", async () => {

@@ -31,6 +31,9 @@ export default function TokenCard({ status, onChange, onClose }: { status: Publi
   } else if (stage === "held") {
     head = "Your token is on hold";
     body = "The clinic staff have put your token on hold. Please come to the reception desk and they will place you back in the queue.";
+  } else if (stage === "skipped") {
+    head = "Your token was skipped";
+    body = "We could not find you when your turn came. If you are at the clinic, please speak to the reception.";
   } else {
     head = "Thank you for visiting us.";
     body = "";
@@ -63,7 +66,7 @@ export default function TokenCard({ status, onChange, onClose }: { status: Publi
         <div className="now-label">Your details</div>
         <div style={{ marginTop: 4 }}><b>{my.name}</b> · <span className="num">{my.phone}</span></div>
       </div>
-      {stage === "done" && <div style={{ marginTop: 14 }}><button className="btn" onClick={onClose}>Close</button></div>}
+      {(stage === "done" || stage === "skipped") && <div style={{ marginTop: 14 }}><button className="btn" onClick={onClose}>Close</button></div>}
       {canLeave && (
         <div style={{ marginTop: 14 }}>
           {!confirming ? (

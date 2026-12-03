@@ -25,6 +25,15 @@ async function postBook(body: unknown): Promise<{ ok: true; status: PublicStatus
   }
 }
 
+/** Said wherever someone is about to take a token. */
+function Disclaimer() {
+  return (
+    <p className="note" style={{ fontSize: 14, margin: "0 0 14px" }}>
+      <b>Please note:</b> all tokens and numbers are for that day only and cannot be pre-reserved for following days. Please visit the clinic 15 minutes before your token&apos;s estimated time.
+    </p>
+  );
+}
+
 /** Shown when bookings are open (open or early booking). Closed states are handled by the page. */
 export default function BookingCard({ status, onBooked }: { status: PublicStatus; onBooked: (s: PublicStatus, welcome?: string) => void }) {
   const [step, setStep] = useState<Step>("idle");
@@ -53,7 +62,7 @@ export default function BookingCard({ status, onBooked }: { status: PublicStatus
       if (d.returning) {
         // Details already saved: no more questions, just give the token.
         const booked = await postBook({ phone });
-        if (booked.ok) return onBooked(booked.status, d.firstName);
+        if (booked.ok) return onBooked(booked.status, booked.status.my?.name.trim().split(/\s+/)[0]);
         return setError(booked.message);
       }
       setStep("details");
@@ -94,6 +103,7 @@ export default function BookingCard({ status, onBooked }: { status: PublicStatus
           {preopen && status.opensAt ? `Bookings are open. The clinic opens at ${formatClock(status.opensAt)}, so please plan to arrive around then.` : "You can take your token from anywhere."}
           {status.bookingStopsAt ? <> Bookings stop at <b>{formatClock(status.bookingStopsAt)}</b> today.</> : null}
         </p>
+        <Disclaimer />
         <button className="btn" onClick={() => setStep("phone")}>Get my token</button>
       </section>
     );
@@ -103,7 +113,8 @@ export default function BookingCard({ status, onBooked }: { status: PublicStatus
     return (
       <section className="card" aria-label="Get a token">
         <h2>Get your token</h2>
-        <p className="muted" style={{ margin: "6px 0 16px" }}>You will get your token number as soon as you continue. You can book from anywhere.</p>
+        <p className="muted" style={{ margin: "6px 0 12px" }}>You will get your token number as soon as you continue. You can book from anywhere.</p>
+        <Disclaimer />
         <form onSubmit={lookup} noValidate>
           <div className="field">
             <label htmlFor="phone">Mobile number</label>
@@ -123,7 +134,8 @@ export default function BookingCard({ status, onBooked }: { status: PublicStatus
     <section className="card" aria-label="Get a token">
       <form onSubmit={submit} noValidate>
         <h2>Your details</h2>
-        <p className="muted" style={{ margin: "6px 0 14px" }}>Mobile number: {phone}. You only need to do this once.</p>
+        <p className="muted" style={{ margin: "6px 0 12px" }}>Mobile number: {phone}. You only need to do this once.</p>
+        <Disclaimer />
         <div className="field">
           <label htmlFor="name">Full name</label>
           <input id="name" autoComplete="name" placeholder="Your name" value={fullName} onChange={(e) => setFullName(e.target.value)} aria-invalid={!!fields.fullName} aria-describedby={fields.fullName ? "nerr" : undefined} autoFocus />

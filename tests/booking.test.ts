@@ -118,13 +118,13 @@ describe("booking", () => {
 });
 
 describe("returning patients", () => {
-  it("lookup reveals the first name only", async () => {
+  it("lookup only says whether a number is registered, nothing about the person", async () => {
     const repo = new MemoryRepository({ slots: longDay });
     await bookToken(repo, form(1, { fullName: "Priya Kumari Sharma", age: 41 }), "ip", at("12:00"));
     const r = await lookupPhone(repo, phoneN(1), "ip", at("12:00"));
-    expect(r).toEqual({ returning: true, firstName: "Priya" });
-    expect(JSON.stringify(r)).not.toMatch(/Sharma|41/);
-    expect(await lookupPhone(repo, phoneN(2), "ip", at("12:00"))).toEqual({ returning: false, firstName: null });
+    expect(r).toEqual({ returning: true });
+    expect(JSON.stringify(r)).not.toMatch(/Priya|Sharma|41/);
+    expect(await lookupPhone(repo, phoneN(2), "ip", at("12:00"))).toEqual({ returning: false });
   });
 
   it("a returning patient can book with just their phone", async () => {

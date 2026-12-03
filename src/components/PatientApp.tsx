@@ -103,7 +103,7 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
       if (t) toast(`${t.title}. ${t.body}`, stage);
     }
     lastStage.current = stage;
-    void holdScreenAwake(!!stage && stage !== "done");
+    void holdScreenAwake(!!stage && stage !== "done" && stage !== "skipped");
   }, [stage, status.my, toast]);
 
   const s = status;
@@ -159,14 +159,14 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
     let yourSub = accepting ? "You do not have a token yet" : "Not available right now";
     if (m) {
       yourTxt = `#${m.tokenNo}`;
-      yourSub = m.stage === "turn" ? "It is your turn" : m.stage === "held" ? "On hold, see reception" : m.stage === "done" ? "Visit complete" : ahead === 0 ? "You are next" : `${ahead} ahead of you`;
+      yourSub = m.stage === "turn" ? "It is your turn" : m.stage === "held" ? "On hold, see reception" : m.stage === "done" ? "Visit complete" : m.stage === "skipped" ? "Token skipped, see reception" : ahead === 0 ? "You are next" : `${ahead} ahead of you`;
     }
     let waitVal: string;
     let waitSub = "";
     if (m) {
       if (m.stage === "turn") waitVal = "Now";
       else if (m.stage === "held") waitVal = "On hold";
-      else if (m.stage === "done") waitVal = "—";
+      else if (m.stage === "done" || m.stage === "skipped") waitVal = "—";
       else {
         waitVal = formatDuration(m.waitMin);
         waitSub = `around ${formatClock(m.etaAtMs)}`;

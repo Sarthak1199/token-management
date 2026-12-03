@@ -109,7 +109,7 @@ export async function buildPublicStatus(
     canBook: result.canBook,
     active: result.active,
     nowServing: serving?.tokenNo ?? null,
-    sessionStarted: queue.some((t) => t.status === "serving" || t.status === "done"),
+    sessionStarted: queue.some((t) => t.status === "serving" || t.status === "done" || t.status === "no_show"),
     opensAt: session?.opensAt ?? null,
     closesAt: session?.closesAt ?? null,
     bookingOpensAt: result.window?.opensAt ?? null,

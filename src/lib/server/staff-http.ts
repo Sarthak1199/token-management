@@ -3,7 +3,7 @@ import { ZodError } from "zod";
 import { getRepository } from "../repo";
 import type { Repository } from "../repo/types";
 import { serverNow } from "./clock";
-import { devNowFrom, noStore } from "./http";
+import { BodyError, devNowFrom, noStore, readJson } from "./http";
 import { isStaffRequest, sameOrigin } from "./staff-auth";
 import { buildStaffState, StaffError } from "./staff";
 
@@ -26,13 +26,14 @@ export async function staffRoute(req: Request, work?: (c: Ctx) => Promise<unknow
   try {
     let result: unknown;
     if (work) {
-      const body = mutating ? await req.json().catch(() => ({})) : undefined;
+      const body = mutating ? await readJson(req) : undefined;
       result = await work({ repo, now, body, url: new URL(req.url) });
     }
     // A GET that only reads (history) does not need to rebuild the whole reception state.
     const readOnlyPayload = req.method === "GET" && work;
     return NextResponse.json({ ok: true, ...((result as object) ?? {}), ...(readOnlyPayload ? {} : { state: await buildStaffState(repo, now) }) }, { headers: noStore });
   } catch (e) {
+    if (e instanceof BodyError) return fail("bad_body", e.message, e.status);
     if (e instanceof StaffError) return fail(e.code, e.message, e.status);
     if (e instanceof ZodError) return fail("invalid", e.issues[0]?.message ?? "Please check the values.", 422);
     throw e;

@@ -54,7 +54,7 @@ describe("booking over HTTP", () => {
     const first = await (await post(bookPOST, "/api/book", form)).json();
     await post(leavePOST, "/api/leave", {}, OPEN, { "x-token-ref": first.ref });
     const look = await (await post(lookupPOST, "/api/lookup", { phone: `+91 ${form.phone}` })).json();
-    expect(look).toEqual({ returning: true, firstName: "Asha" });
+    expect(look).toEqual({ returning: true }); // says nothing about who they are
     const again = await post(bookPOST, "/api/book", { phone: form.phone });
     expect(again.status).toBe(200);
     expect((await again.json()).status.my.name).toBe("Asha Verma");
