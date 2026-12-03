@@ -60,12 +60,17 @@ describe("booking over HTTP", () => {
     expect((await again.json()).status.my.name).toBe("Asha Verma");
   });
 
-  it("same phone twice gives one token", async () => {
+  it("the same phone cannot get a second token while in the queue or being seen", async () => {
     const form = fresh();
     const a = await (await post(bookPOST, "/api/book", form)).json();
-    const b = await (await post(bookPOST, "/api/book", { phone: form.phone })).json();
-    expect(b.existing).toBe(true);
-    expect(b.status.my.tokenNo).toBe(a.status.my.tokenNo);
+    const again = await post(bookPOST, "/api/book", { phone: form.phone });
+    expect(again.status).toBe(409);
+    const d = await again.json();
+    expect(d.code).toBe("already_in_queue");
+    expect(d.message).toBe("You're already in the queue or getting consulted right now.");
+    // still exactly one token for them
+    const s = await (await get(OPEN, { "x-token-ref": a.ref })).json();
+    expect(s.my.tokenNo).toBe(a.status.my.tokenNo);
   });
 
   it("leave queue clears the cookie and frees the phone", async () => {
@@ -132,6 +137,17 @@ describe("states over HTTP", () => {
     let ok = 0;
     for (let i = 0; i < 100; i++) if ((await post(bookPOST, "/api/book", fresh(), "2026-12-02T12:29")).status === 200) ok++;
     expect(ok).toBe(100);
+  });
+
+  it("tells customers when the clinic opens next, all day and all week", async () => {
+    const at15 = await (await get("2026-12-02T14:30")).json(); // between sessions
+    expect(at15.nextOpensAt).toBe(Date.parse("2026-12-02T16:00:00+05:30"));
+    expect(at15.nextBookingAt).toBe(Date.parse("2026-12-02T15:00:00+05:30"));
+    const sun = await (await get("2026-12-06T12:00")).json();
+    expect(sun.state).toBe("day_closed");
+    expect(sun.nextOpensAt).toBe(Date.parse("2026-12-07T11:00:00+05:30")); // Monday morning
+    const night = await (await get("2026-12-05T21:00")).json(); // Saturday night
+    expect(night.nextOpensAt).toBe(Date.parse("2026-12-07T11:00:00+05:30"));
   });
 
   it("status is small and never leaks other patients", async () => {

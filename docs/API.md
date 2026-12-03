@@ -24,9 +24,9 @@ With neither set, everything works on one link (`/` and `/clinic`). Set `NEXT_PU
 
 All responses are `Cache-Control: no-store`. Times are epoch milliseconds, business rules are in IST.
 
-- `GET /api/status` returns the board: `state`, `canBook`, `active`, `nowServing` (a token number, never a name), `opensAt`, `closesAt`, wait estimate, weekly `timings`, and `my` (the caller's own token, only if their token cookie or `x-token-ref` header is valid). Never contains another patient's data.
+- `GET /api/status` returns the board (including `nextOpensAt`, when the clinic next opens, and `nextBookingAt`, when tokens next open): `state`, `canBook`, `active`, `nowServing` (a token number, never a name), `opensAt`, `closesAt`, wait estimate, weekly `timings`, and `my` (the caller's own token, only if their token cookie or `x-token-ref` header is valid). Never contains another patient's data.
 - `POST /api/lookup` `{phone}` returns `{returning, firstName}`. First name only.
-- `POST /api/book` `{phone, fullName?, age?, gender?, marketingConsent?}` returns `{ref, existing, status}` and sets the token cookie. Returning patients can send just `phone`. Only the name is required for a new patient. 409 with `code` = `before_window | day_closed | bookings_stopped | paused` when bookings are closed. The same phone twice returns the same token.
+- `POST /api/book` `{phone, fullName?, age?, gender?, marketingConsent?}` returns `{ref, existing, status}` and sets the token cookie. Returning patients can send just `phone`. Only the name is required for a new patient. 409 with `code` = `before_window | day_closed | bookings_stopped | paused` when bookings are closed. 409 `already_in_queue` ("You're already in the queue or getting consulted right now.") when that phone already has a token that is waiting, being seen or on hold; the first token stays as it is.
 - `POST /api/leave` leaves the queue (token from cookie or `x-token-ref`).
 - `GET /api/health` says whether the app reaches its database: `{ok, mode, dbMs}`. Nothing else is revealed.
 

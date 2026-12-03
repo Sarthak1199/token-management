@@ -84,6 +84,8 @@ export function Footer() {
         <div>
           <h4>Find us</h4>
           <div className="mapbox">
+            {/* The whole map is one link: a tap anywhere opens Google Maps. */}
+            <a className="maplink" href={MAPS} target="_blank" rel="noopener noreferrer" aria-label="Open the clinic in Google Maps" />
             <iframe
               title="Dr. Lipy Gupta clinic on Google Maps"
               src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3504.460224066749!2d77.20202499999999!3d28.555939799999997!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x390ce273a60d2ab9%3A0x9df80e32709cc806!2sDr%20Lipy%20Gupta!5e0!3m2!1sen!2sin!4v1796209300550!5m2!1sen!2sin"
@@ -92,6 +94,7 @@ export function Footer() {
               style={{ border: 0 }}
               allowFullScreen
               loading="lazy"
+              tabIndex={-1}
               referrerPolicy="strict-origin-when-cross-origin"
             />
           </div>

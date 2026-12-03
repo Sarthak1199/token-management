@@ -1,6 +1,5 @@
 {
-  "_note": "Clinic hours. Day 0 = Monday. Sunday closed. Editable later in the staff UI.",
-  "placeholder": false,
+  "_note": "The clinic's opening hours, used when the demo data starts. Day 0 = Monday. Sunday closed. Hours are edited in the reception screen.",
   "slots": [
     {
       "day": 0,

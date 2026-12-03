@@ -1,5 +1,5 @@
 import { istParts } from "../time";
-import { bookingWindow, nextWindowAfter, sessionsOnDate, type BookingWindow } from "./schedule";
+import { bookingWindow, nextOpeningAfter, nextWindowAfter, sessionsOnDate, type BookingWindow } from "./schedule";
 import type { BookingState, ClinicSettings, Session, Slot } from "./types";
 
 export type StateResult = {
@@ -7,8 +7,10 @@ export type StateResult = {
   /** The session this state is about (current, or the next one to open). */
   session: Session | null;
   window: BookingWindow | null;
-  /** When bookings next open, if they are not open now. */
+  /** When the next booking window opens (looking past the current one). */
   nextBookingAt: number | null;
+  /** When the clinic next opens its doors: later today, or the next working day. */
+  nextOpensAt: number | null;
   canBook: boolean;
   /** True when `session` is running (or still has patients after closing), not just the next one to open. */
   active: boolean;
@@ -44,12 +46,13 @@ export function deriveBookingState(input: StateInput): StateResult {
   const current =
     currentSession(now, slots, settings) ??
     (input.overrun ? { session: input.overrun, window: bookingWindow(input.overrun, settings), kind: "stopped" as const } : null);
-  const next = current ? null : nextWindowAfter(now, slots, settings);
+  const next = nextWindowAfter(now, slots, settings);
 
   const base = {
     session: current?.session ?? next?.session ?? null,
     window: current?.window ?? next?.window ?? null,
     nextBookingAt: next?.window.opensAt ?? null,
+    nextOpensAt: nextOpeningAfter(now, slots)?.opensAt ?? null,
     canBook: false,
     active: !!current,
   };

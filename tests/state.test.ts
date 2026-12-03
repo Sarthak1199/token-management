@@ -94,3 +94,31 @@ describe("no token limits", () => {
     expect(state("10:30", wedSingle, S, waiting(500))).toBe("early_booking");
   });
 });
+
+describe("next opening time is always known", () => {
+  const next = (hhmm: string, date?: string, slots = wedDouble) => deriveBookingState({ now: at(hhmm, date), slots, settings: S }).nextOpensAt;
+
+  it("later the same day, even while the clinic is shut between sessions", () => {
+    expect(next("14:30")).toBe(at("16:00")); // morning over, evening is next
+    expect(next("13:30")).toBe(at("16:00")); // bookings stopped, morning still running
+    expect(next("09:00")).toBe(at("10:00")); // before opening
+    expect(next("10:30")).toBe(at("16:00")); // morning is open: next is the evening
+  });
+  it("the next working day after the last session", () => {
+    expect(next("20:30")).toBe(at("10:00", "2026-12-09")); // only Wednesdays have hours in this fixture
+  });
+  it("Sunday points to Monday morning", () => {
+    const week = Array.from({ length: 6 }, (_, d) => [
+      { day: d, slotIdx: 0 as const, opens: "11:00", closes: "13:30" },
+      { day: d, slotIdx: 1 as const, opens: "16:00", closes: "19:30" },
+    ]).flat();
+    expect(next("12:00", SUN, week)).toBe(at("11:00", "2026-12-07")); // Sunday -> Monday 11:00
+    expect(next("20:00", "2026-12-05", week)).toBe(at("11:00", "2026-12-07")); // Saturday night -> Monday
+    expect(next("14:00", "2026-12-05", week)).toBe(at("16:00", "2026-12-05")); // Saturday afternoon -> Saturday evening
+  });
+  it("next booking time is known while a session is running", () => {
+    const r = deriveBookingState({ now: at("13:30"), slots: wedDouble, settings: S });
+    expect(r.state).toBe("bookings_stopped");
+    expect(r.nextBookingAt).toBe(at("15:00")); // evening bookings open at 3 pm
+  });
+});

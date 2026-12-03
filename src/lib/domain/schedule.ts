@@ -45,3 +45,13 @@ export function nextWindowAfter(
   }
   return null;
 }
+
+/** The next time the clinic opens (a session starting after `now`), today or in the coming week. */
+export function nextOpeningAfter(now: number, slots: Slot[]): Session | null {
+  const today = istParts(now).date;
+  for (let i = 0; i <= 7; i++) {
+    const found = sessionsOnDate(slots, addDays(today, i)).find((s) => s.opensAt > now);
+    if (found) return found;
+  }
+  return null;
+}

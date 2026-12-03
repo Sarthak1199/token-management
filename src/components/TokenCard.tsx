@@ -32,8 +32,8 @@ export default function TokenCard({ status, onChange, onClose }: { status: Publi
     head = "Your token is on hold";
     body = "The clinic staff have put your token on hold. Please come to the reception desk and they will place you back in the queue.";
   } else {
-    head = "Visit complete";
-    body = "Thank you for visiting. Take care of your skin.";
+    head = "Thank you for visiting us.";
+    body = "";
   }
 
   async function leave() {
@@ -57,7 +57,7 @@ export default function TokenCard({ status, onChange, onClose }: { status: Publi
   return (
     <section className={`card stage-${stage}`} aria-live="polite" aria-label="Your token">
       <h2 className="headline disp">{head}</h2>
-      <p style={{ margin: 0 }}>{body}</p>
+      {body && <p style={{ margin: 0 }}>{body}</p>}
       <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Progress in the queue"><i style={{ width: `${pct}%` }} /></div>
       <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
         <div className="now-label">Your details</div>

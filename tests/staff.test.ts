@@ -268,8 +268,10 @@ describe("token system switch", () => {
     expect((await pub()).state).toBe("paused");
     const res = await call(bookPOST, "POST", "/api/book", { body: { phone: phone(), fullName: "Late Comer" } });
     expect(res.status).toBe(409);
-    expect((await res.json()).code).toBe("paused");
+    const refused = await res.json();
+    expect(refused.code).toBe("paused");
     expect((await pub(a.ref)).my.tokenNo).toBe(a.tokenNo);
+    expect(refused.message).toBe("The doctor is not seeing more patients currently. Please reach out to the reception or call 9811728073 for more details.");
     await staff(systemPOST, "POST", "/api/staff/system", { on: true });
     expect((await pub()).state).toBe("open");
   });

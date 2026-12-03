@@ -6,12 +6,16 @@ import type { PublicStatus } from "@/lib/server/public-status";
 import type { BookingState, Stage } from "@/lib/domain/types";
 import { ALERT_TEXT, fireAlert, holdScreenAwake } from "@/lib/alerts";
 import { DAY_NAMES, formatClock, formatDuration, istParts } from "@/lib/time";
-import BookingCard, { RecoverForm } from "./BookingCard";
+import BookingCard from "./BookingCard";
 import { Footer, HowItWorks, Timings } from "./StaticSections";
 import TokenCard from "./TokenCard";
 import { whenLabel } from "./format";
 
 const REF_KEY = "lg_ref";
+const PAUSED_HEAD = "The doctor is not seeing more patients currently.";
+const PAUSED_BODY = (
+  <>Please reach out to the reception or call <a href="tel:+919811728073">9811728073</a> for more details.</>
+);
 const POLL_MS = 5000;
 
 type Toast = { id: number; text: string; kind: string };
@@ -51,6 +55,8 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
     } catch {}
     if (opts.booked && s.my) {
       lastStage.current = s.my.stage;
+      // The token is shown at the top of the page, so bring it into view.
+      window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       toast(opts.welcome ? `Welcome back, ${opts.welcome}. Your token is #${s.my.tokenNo}.` : `Your token is #${s.my.tokenNo}.`);
     }
   }, [toast]);
@@ -108,38 +114,43 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
   const dayShut = !s.active;
   const preopen = !dayShut && s.opensAt !== null && now < s.opensAt;
   const accepting = s.canBook;
-  const nextTxt = s.nextBookingAt ? nextTokens(s.nextBookingAt, now) : "";
+  const nextBook = whenWords(s.nextBookingAt, now); // "today at 3:00 pm", "tomorrow at 11:00 am", "Monday at 11:00 am"
+  const nextOpen = whenWords(s.nextOpensAt, now);
 
   const clockText = `Clinic time ${formatClock(clock)} · live`;
 
   let hero: React.ReactNode;
   if (dayShut) {
-    const closedToday = s.state === "day_closed";
     const off = s.state === "paused";
+    const beforeWindow = s.state === "before_window";
+    const closedToday = s.state === "day_closed";
+    const heading = off
+      ? PAUSED_HEAD
+      : beforeWindow
+        ? `Bookings open at ${formatClock(s.bookingOpensAt ?? s.nextBookingAt ?? now)}`
+        : s.timings.find((t) => t.day === istParts(now).dow)?.rows.length ? "Closed for today" : "Closed today";
     hero = (
       <section className="card hero" aria-label="Clinic status">
         <div className="hero-top"><span className={`pill ${pill.cls}`} role="status">{pill.text}</span></div>
         <div className="hero-body">
-          <h2 className="disp" style={{ fontSize: 30, marginBottom: 6 }}>
-            {off ? "The token system is off" : closedToday ? (s.timings.find((t) => t.day === istParts(now).dow)?.rows.length ? "Closed for today" : "Closed today") : `Bookings open at ${formatClock(s.bookingOpensAt ?? s.nextBookingAt ?? now)}`}
-          </h2>
+          <h2 className="disp" style={{ fontSize: 30, marginBottom: 6 }}>{heading}</h2>
           <p className="muted" style={{ margin: 0 }}>
-            {off
-              ? "Please check with the reception desk."
-              : closedToday
-              ? nextTxt ? `Next tokens: ${nextTokens(s.nextBookingAt!, now)}.` : ""
-              : `The clinic opens at ${s.opensAt ? formatClock(s.opensAt) : "—"}. You can book your token from home once bookings open.`}
+            {off ? PAUSED_BODY : beforeWindow
+              ? `The clinic opens ${nextOpen}. You can book your token from home once bookings open.`
+              : closedToday && nextOpen ? `The clinic opens ${nextOpen}.${nextBook ? ` Tokens open ${nextBook}.` : ""}` : ""}
           </p>
         </div>
       </section>
     );
   } else if (!m && !accepting && s.nowServing !== null) {
-    const msg = s.state === "paused" ? "The token system is off." : "No more tokens are being accepted today.";
+    const off = s.state === "paused";
     hero = (
       <section className="card hero" aria-label="Live token status">
         <div className="hero-top"><span className={`pill ${pill.cls}`} role="status">{pill.text}</span><span className="muted num">{clockText}</span></div>
         <div className="board single"><div><div className="now-label">Now serving</div><div className="bignum">#{s.nowServing}</div></div></div>
-        <div className="closedmsg"><b>{msg}</b>{s.state !== "paused" && nextTokens(s.nextBookingAt, now) ? ` Next tokens: ${nextTokens(s.nextBookingAt, now)}.` : ""}</div>
+        <div className="closedmsg">
+          {off ? <><b>{PAUSED_HEAD}</b> {PAUSED_BODY}</> : <><b>Tokens for this session are closed.</b>{nextOpen ? ` The clinic opens again ${nextOpen}${nextBook ? `, and tokens open ${nextBook}` : ""}.` : ""}</>}
+        </div>
       </section>
     );
   } else {
@@ -209,17 +220,17 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
       <main id="main">
         <div className="wrap">
           <div className="narrow">
-            {s.placeholderHours && <p className="note" style={{ fontSize: 13 }}>Clinic hours shown here are placeholders until the clinic confirms them.</p>}
             {offline && <p role="alert" className="note warn">Connection lost. Trying again…</p>}
             {hero}
             {m && !dayShut && <TokenCard status={s} onChange={apply} onClose={() => setDismissed(s.my!.ref)} />}
             {showAction && <div id="get-token"><BookingCard status={s} onBooked={(x, welcome) => apply(x, { booked: true, welcome })} /></div>}
             {!m && !dayShut && !accepting && s.nowServing === null && (
-              <section className="card"><h2>{s.state === "paused" ? "Token system is off" : "Tokens are closed for today"}</h2>
-                <p style={{ margin: "6px 0 0" }} className="muted">{s.state === "paused" ? "The clinic has paused digital tokens. Please check with the reception desk when you arrive." : "Please do not travel to the clinic for a token today. Tokens open again when the clinic next opens."}</p></section>
-            )}
-            {!m && !dayShut && !accepting && (s.state === "bookings_stopped" || s.state === "paused") && (
-              <section className="card"><RecoverForm onBooked={(x) => apply(x, { booked: true })} /></section>
+              <section className="card">
+                <h2>{s.state === "paused" ? PAUSED_HEAD : "Tokens are closed for this session"}</h2>
+                <p style={{ margin: "6px 0 0" }} className="muted">
+                  {s.state === "paused" ? PAUSED_BODY : `Please do not travel to the clinic for a token now.${nextBook ? ` Tokens open ${nextBook}.` : ""}${nextOpen ? ` The clinic opens ${nextOpen}.` : ""}`}
+                </p>
+              </section>
             )}
             <Timings status={s} now={now} />
             <HowItWorks />
@@ -231,12 +242,13 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
   );
 }
 
-/** "Tomorrow at 9:00 am", "Wednesday at 9:00 am", or "today at 3:00 pm". */
-function nextTokens(ms: number | null, now: number): string {
+/** "today at 3:00 pm", "tomorrow at 11:00 am" or "Monday at 11:00 am". */
+function whenWords(ms: number | null, now: number): string {
   if (!ms) return "";
   const label = whenLabel(ms, now);
   const time = formatClock(ms);
   if (label === time) return `today at ${time}`;
+  if (label.startsWith("Tomorrow")) return `tomorrow at ${time}`;
   const day = label.slice(0, label.length - time.length).trim();
   const full = DAY_NAMES.find((d) => d.startsWith(day)) ?? day;
   return `${full} at ${time}`;

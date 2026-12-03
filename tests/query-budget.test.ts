@@ -37,12 +37,12 @@ describe("database round trips per request", () => {
       const r = await bookToken(t.repo, { phone: `9811${String(100000 + i)}`, fullName: `Patient ${i}` }, `ip${i}`, NOW);
       if (i === 39 && "token" in r) ref = r.token!.id;
     }
-    expect(await queries(() => buildPublicStatus(t.repo, NOW, null, { placeholderHours: false }))).toBe(2);
-    expect(await queries(() => buildPublicStatus(t.repo, NOW, ref, { placeholderHours: false }))).toBe(3);
+    expect(await queries(() => buildPublicStatus(t.repo, NOW, null))).toBe(2);
+    expect(await queries(() => buildPublicStatus(t.repo, NOW, ref))).toBe(3);
   });
 
   it("closed day: 2 queries", async () => {
-    expect(await queries(() => buildPublicStatus(t.repo, at("12:00", "2026-12-06"), null, { placeholderHours: false }))).toBe(2);
+    expect(await queries(() => buildPublicStatus(t.repo, at("12:00", "2026-12-06"), null))).toBe(2);
   });
 
   it("reception refresh: 3 queries, however many patients are listed", async () => {

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import timings from "../../../config/timings.json";
 import { getRepository } from "../repo";
 import { buildPublicStatus } from "./public-status";
 import { serverNow } from "./clock";
@@ -36,7 +35,7 @@ export function devNowFrom(req: Request): string | null {
 }
 
 export async function statusFor(tokenId: string | null, devNow: string | null) {
-  return buildPublicStatus(getRepository(), serverNow(devNow), tokenId, { placeholderHours: !!timings.placeholder });
+  return buildPublicStatus(getRepository(), serverNow(devNow), tokenId);
 }
 
 export function json(data: unknown, status = 200) {

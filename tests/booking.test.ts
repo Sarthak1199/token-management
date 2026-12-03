@@ -24,12 +24,24 @@ describe("booking", () => {
     expect(nos).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
   });
 
-  it("same phone twice returns the same token", async () => {
+  it("same phone twice: the second try is refused with a clear message", async () => {
     const repo = new MemoryRepository({ slots: longDay });
     const a = await bookToken(repo, form(1), "ip", at("12:00"));
+    expect(a.token).toBeTruthy();
     const b = await bookToken(repo, form(1, { fullName: "Someone Else" }), "ip2", at("12:05"));
-    expect(a.token!.id).toBe(b.token!.id);
-    expect(b.existing).toBe(true);
+    expect(b.error).toMatchObject({ code: "already_in_queue", status: 409, message: "You're already in the queue or getting consulted right now." });
+    expect((await repo.listTokens("2026-12-02#0")).length).toBe(1);
+  });
+
+  it("the same message applies while being seen or on hold, and also when bookings have closed", async () => {
+    const repo = new MemoryRepository({ slots: wedSingle });
+    const a = await bookToken(repo, form(1), "ip", at("12:00"));
+    await repo.callNext("2026-12-02#0", at("12:10")); // being seen
+    expect((await bookToken(repo, form(1), "ip", at("12:11"))).error?.code).toBe("already_in_queue");
+    await repo.holdServing("2026-12-02#0", at("12:12")); // on hold
+    expect((await bookToken(repo, form(1), "ip", at("12:13"))).error?.code).toBe("already_in_queue");
+    expect((await bookToken(repo, form(1), "ip", at("13:30"))).error?.code).toBe("already_in_queue"); // bookings stopped
+    void a;
   });
 
   it("rejects outside the window", async () => {
@@ -48,13 +60,6 @@ describe("booking", () => {
     let ok = 0;
     for (let i = 0; i < 120; i++) if ((await bookToken(repo, form(i), `ip${i}`, at("12:59"))).token) ok++;
     expect(ok).toBe(120);
-  });
-
-  it("a holder can still recover their token when bookings have closed", async () => {
-    const repo = new MemoryRepository({ slots: wedSingle });
-    const a = await bookToken(repo, form(1), "ip", at("12:00"));
-    const b = await bookToken(repo, form(1), "ip", at("13:30"));
-    expect(b.token!.id).toBe(a.token!.id);
   });
 
   it("can book again after leaving", async () => {
@@ -138,7 +143,7 @@ describe("public status", () => {
     const tokens = [];
     for (let i = 0; i < 8; i++) tokens.push((await bookToken(repo, form(i, { fullName: `Secretname${i} Surname${i}` }), `ip${i}`, now)).token!);
     await repo.callNext("2026-12-02#0", now);
-    const status = await buildPublicStatus(repo, now, tokens[5].id, { placeholderHours: false });
+    const status = await buildPublicStatus(repo, now, tokens[5].id);
     const text = JSON.stringify(status);
     for (let i = 0; i < 8; i++) {
       if (i === 5) continue;

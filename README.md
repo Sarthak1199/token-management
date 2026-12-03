@@ -34,4 +34,4 @@ Open `/clinic` and log in. Demo login (local memory mode only): login ID `lipy.r
 - `supabase/migrations` the database tables; `npm run migrate` applies them
 - `src/lib/server` booking service, public status builder, rate limit, signed token cookie
 - `src/app/api` route handlers; `src/components` patient UI
-- `config/timings.json` **placeholder** opening hours, replace with the clinic's real ones
+- `config/timings.json` the clinic's opening hours for the local demo (the database holds them in production)

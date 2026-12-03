@@ -3,6 +3,16 @@ import Link from "next/link";
 
 export const metadata = { title: "Privacy | Dr. Lipy Gupta" };
 
+const SECTIONS: [string, string][] = [
+  ["What we collect", "When you get a token we ask for your name and mobile number. Your age and gender are optional. We also keep the time you registered, the times of your visits to the clinic, and whether you agreed to receive clinic offers and updates."],
+  ["Why we collect it", "To run the queue, to tell you when your turn is close, and to contact you about your visit. We only send clinic offers and updates if you ticked the box asking for them, and you can ask us to stop at any time."],
+  ["Who can see it", "Only the clinic's staff. Other patients never see your name or number. We do not sell your details or share them for advertising. They are kept with the trusted services that run this website and store its data."],
+  ["How long we keep it", "We keep your details so you do not have to enter them again at your next visit. You can ask us to delete them at any time."],
+  ["Your choices", "You can ask to see, correct or delete your details, or withdraw your consent to offers and updates, by telling the reception or calling the clinic."],
+  ["Keeping it safe", "Your details are stored on secure servers and only the clinic's staff can sign in to see them. Please do not share your token screen with anyone you do not trust."],
+  ["Contact", "Dr. Lipy Gupta, S-34, Green Park Family Medicine Clinic, Block S, Green Park Market, Green Park, New Delhi 110016. Phone +91-9811728073 or +91-8851081257. Email drlipygupta@gmail.com."],
+];
+
 export default function Privacy() {
   return (
     <>
@@ -12,16 +22,14 @@ export default function Privacy() {
           <div className="narrow">
             <Link href="/">← Back to token desk</Link>
             <section className="card">
-              <h1 className="disp" style={{ fontSize: 30, marginBottom: 10 }}>Privacy</h1>
-              <p className="note" style={{ fontSize: 14 }}>Placeholder text. The clinic will replace this with its final privacy notice.</p>
-              <h2 style={{ marginTop: 22 }}>What we save</h2>
-              <p className="muted" style={{ margin: 0 }}>Your name, age, gender and mobile number, and the time you registered.</p>
-              <h2 style={{ marginTop: 18 }}>Why</h2>
-              <p className="muted" style={{ margin: 0 }}>To run the queue and to contact you about your visit. We only send clinic offers and updates if you ticked the box asking for them.</p>
-              <h2 style={{ marginTop: 18 }}>Who can see it</h2>
-              <p className="muted" style={{ margin: 0 }}>Only the clinic staff. Other patients never see your name or number.</p>
-              <h2 style={{ marginTop: 18 }}>Deleting your details</h2>
-              <p className="muted" style={{ margin: 0 }}>Ask at the reception or call the clinic and your details will be deleted.</p>
+              <h1 className="disp" style={{ fontSize: 30, marginBottom: 6 }}>Privacy</h1>
+              <p className="muted" style={{ margin: "0 0 4px" }}>How we look after the details you give us when you get a token.</p>
+              {SECTIONS.map(([title, text]) => (
+                <div key={title}>
+                  <h2 style={{ marginTop: 20 }}>{title}</h2>
+                  <p className="muted" style={{ margin: 0 }}>{text}</p>
+                </div>
+              ))}
             </section>
           </div>
         </div>

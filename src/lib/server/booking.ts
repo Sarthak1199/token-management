@@ -9,13 +9,15 @@ export type BookError = { code: string; message: string; status: number };
 
 const MIN_FILL_MS = 1500;
 
+export const ALREADY_IN_QUEUE = "You're already in the queue or getting consulted right now.";
+
 export const closedMessages: Record<BookingState, string> = {
   day_closed: "Bookings are closed right now.",
   before_window: "Bookings have not opened yet.",
   early_booking: "",
   open: "",
   bookings_stopped: "No more tokens are being accepted today.",
-  paused: "The token system is off.",
+  paused: "The doctor is not seeing more patients currently. Please reach out to the reception or call 9811728073 for more details.",
 };
 
 const bookSchema = z.object({
@@ -60,15 +62,14 @@ export async function bookToken(repo: Repository, raw: unknown, ip: string, now:
   if (!hit(`book:phone:${phone}`, max, windowMs, now)) return { error: tooMany() };
 
   const existing = await repo.findByPhone(phone);
-  const { result, session } = await resolveNow(repo, now);
+  const { result, session, queue } = await resolveNow(repo, now);
   const closed = (state: BookingState) => ({ error: { code: state, message: closedMessages[state] || closedMessages.day_closed, status: 409 } satisfies BookError });
 
-  // Bookings are closed (or there is no session). Someone who already holds a token can still get it back.
-  if (!result.canBook) {
-    if (!existing || !session) return closed(result.state);
-    const mine = await repo.issueToken(session, existing.id, now, () => result.state);
-    return mine.ok ? { token: mine.token, existing: true } : closed(result.state);
+  // Already in the queue, being seen, or on hold: one token at a time per phone number.
+  if (existing && queue.some((t) => t.patientId === existing.id && ["waiting", "serving", "held"].includes(t.status))) {
+    return { error: { code: "already_in_queue", message: ALREADY_IN_QUEUE, status: 409 } satisfies BookError };
   }
+  if (!result.canBook) return closed(result.state);
 
   // Only the name is required. Age and gender are optional; blank keeps what is saved.
   const fullNameIn = input.fullName?.trim() ? input.fullName : existing?.fullName;

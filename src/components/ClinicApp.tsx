@@ -52,10 +52,11 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => toDraft(initial));
   const [saveNote, setSaveNote] = useState("");
+  const [leads, setLeads] = useState({ open: initial.settings.bookingOpenLeadMin, stop: initial.settings.bookingStopLeadMin });
+  /** True while the opening-times card has edits that are not saved, so refreshes do not overwrite them. */
   const dirty = useRef(false);
   const received = useRef({ server: initial.serverNow, local: 0 });
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Consulted patients (history)
   type Range = "today" | "7d" | "30d" | "custom";
@@ -74,7 +75,10 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
     received.current = { server: next.serverNow, local: Date.now() };
     setS(next);
     setClock(next.serverNow);
-    if (!dirty.current) setDraft(toDraft(next));
+    if (!dirty.current) {
+      setDraft(toDraft(next));
+      setLeads({ open: next.settings.bookingOpenLeadMin, stop: next.settings.bookingStopLeadMin });
+    }
   }, []);
 
   const call = useCallback(
@@ -164,57 +168,57 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
     router.refresh();
   }
 
-  // ---------- Opening times (auto save) ----------
-  function scheduleSave(next: Draft) {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    if (Object.values(next).some((rows) => dayProblem(rows))) {
-      setSaveNote("");
-      return; // wait until every day is valid
-    }
-    setSaveNote("Saving…");
-    saveTimer.current = setTimeout(async () => {
-      const days = Object.entries(next).map(([day, rows]) => ({
-        day: Number(day),
-        rows: rows.filter((r) => r.o && r.c).map((r) => ({ opens: r.o, closes: r.c })),
-      }));
-      const ok = await call("/api/staff/schedule", "PUT", { days });
-      dirty.current = false;
-      const fresh = ok ? await latest() : null;
-      if (fresh) setDraft(toDraft(fresh));
-      setSaveNote(ok ? "Saved" : "");
-    }, 500);
-  }
-  const latest = async (): Promise<StaffState | null> => {
-    const r = await fetch(`/api/staff/state${q()}`, { cache: "no-store" });
-    return r.ok ? (await r.json()).state : null;
-  };
+  // ---------- Opening times: edit freely, then press Save ----------
+  const scheduleKey = (d: Draft) => JSON.stringify(Object.entries(d).map(([day, rows]) => [day, rows.filter((r) => r.o && r.c).map((r) => `${r.o}-${r.c}`)]));
+  const scheduleChanged = scheduleKey(draft) !== scheduleKey(toDraft(s));
+  const leadsChanged = leads.open !== s.settings.bookingOpenLeadMin || leads.stop !== s.settings.bookingStopLeadMin;
+  const unsaved = scheduleChanged || leadsChanged;
+  const hasProblem = Object.values(draft).some((rows) => dayProblem(rows));
 
-  function editDraft(day: number, i: number, key: "o" | "c", value: string) {
+  function edit(next: Draft) {
     dirty.current = true;
-    const next = { ...draft, [day]: draft[day].map((r, k) => (k === i ? { ...r, [key]: value } : r)) };
+    setSaveNote("");
     setDraft(next);
-    scheduleSave(next);
   }
+  const editDraft = (day: number, i: number, key: "o" | "c", value: string) => edit({ ...draft, [day]: draft[day].map((r, k) => (k === i ? { ...r, [key]: value } : r)) });
   function clearRow(day: number, i: number) {
-    dirty.current = true;
     const rows = draft[day].map((r, k) => (k === i ? { o: "", c: "" } : r));
-    const compact = rows[0].o || rows[0].c ? rows : [rows[1], rows[0]];
-    const next = { ...draft, [day]: compact };
-    setDraft(next);
-    scheduleSave(next);
+    edit({ ...draft, [day]: rows[0].o || rows[0].c ? rows : [rows[1], rows[0]] });
   }
-  function copyToAll(day: number) {
+  const copyToAll = (day: number) => edit(Object.fromEntries(Object.keys(draft).map((d) => [Number(d), draft[day].map((r) => ({ ...r }))])));
+  function changeLead(key: "open" | "stop", value: number) {
     dirty.current = true;
-    const src = draft[day];
-    const next: Draft = Object.fromEntries(Object.keys(draft).map((d) => [Number(d), src.map((r) => ({ ...r }))]));
-    setDraft(next);
-    scheduleSave(next);
+    setSaveNote("");
+    setLeads((l) => ({ ...l, [key]: value }));
   }
 
-  async function setLead(key: "bookingOpenLeadMin" | "bookingStopLeadMin", value: number) {
+  function discardChanges() {
+    dirty.current = false;
+    setSaveNote("");
+    setDraft(toDraft(s));
+    setLeads({ open: s.settings.bookingOpenLeadMin, stop: s.settings.bookingStopLeadMin });
+  }
+
+  async function saveOpeningTimes() {
+    if (hasProblem || !unsaved) return;
+    const days = Object.entries(draft).map(([day, rows]) => ({
+      day: Number(day),
+      rows: rows.filter((r) => r.o && r.c).map((r) => ({ opens: r.o, closes: r.c })),
+    }));
     setBusy(true);
-    await call("/api/staff/settings", "PUT", { [key]: value });
+    setSaveNote("Saving…");
+    dirty.current = false; // let the saved values replace the drafts
+    let ok = true;
+    if (leadsChanged) ok = await call("/api/staff/settings", "PUT", { bookingOpenLeadMin: leads.open, bookingStopLeadMin: leads.stop });
+    if (ok && scheduleChanged) ok = await call("/api/staff/schedule", "PUT", { days });
     setBusy(false);
+    if (ok) {
+      setSaveNote("Saved");
+      setTimeout(() => setSaveNote(""), 4000);
+    } else {
+      dirty.current = true; // keep what was typed so it can be tried again
+      setSaveNote("");
+    }
   }
 
   async function copyLink() {
@@ -240,7 +244,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
   };
   const bookHours = (r: Row) =>
     r.o && r.c && mins(r.c) > mins(r.o)
-      ? `Bookings ${formatMinutes(Math.max(0, mins(r.o) - s.settings.bookingOpenLeadMin))} to ${formatMinutes(mins(r.c) - s.settings.bookingStopLeadMin)}`
+      ? `Bookings ${formatMinutes(Math.max(0, mins(r.o) - leads.open))} to ${formatMinutes(mins(r.c) - leads.stop)}`
       : null;
 
   return (
@@ -421,17 +425,17 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
             <section className="card" id="timings">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
                 <h2>Opening times</h2>
-                <span className="saved" role="status">{saveNote}</span>
+                <span className="saved" role="status">{saveNote || (unsaved ? "Unsaved changes" : "")}</span>
               </div>
-              <p className="muted" style={{ margin: "4px 0 12px" }}>Set the clinic hours for each day. Changes save automatically. Fill the second row for a split day. Bookings open and stop on their own using the two settings below.</p>
+              <p className="muted" style={{ margin: "4px 0 12px" }}>Set the clinic hours for each day. Fill the second row for a split day. Bookings open and stop on their own using the two settings below. Nothing changes until you press Save changes.</p>
               <div className="winset">
                 <label>Bookings open{" "}
-                  <select aria-label="Minutes before opening that bookings open" value={s.settings.bookingOpenLeadMin} disabled={busy} onChange={(e) => setLead("bookingOpenLeadMin", Number(e.target.value))}>
+                  <select aria-label="Minutes before opening that bookings open" value={leads.open} disabled={busy} onChange={(e) => changeLead("open", Number(e.target.value))}>
                     {LEADS.map((n) => <option key={n} value={n}>{n ? formatDuration(n) : "At opening"}</option>)}
                   </select>{" "}before opening
                 </label>
                 <label>Bookings stop{" "}
-                  <select aria-label="Minutes before closing that bookings stop" value={s.settings.bookingStopLeadMin} disabled={busy} onChange={(e) => setLead("bookingStopLeadMin", Number(e.target.value))}>
+                  <select aria-label="Minutes before closing that bookings stop" value={leads.stop} disabled={busy} onChange={(e) => changeLead("stop", Number(e.target.value))}>
                     {LEADS.map((n) => <option key={n} value={n}>{n ? formatDuration(n) : "At closing"}</option>)}
                   </select>{" "}before closing
                 </label>
@@ -463,6 +467,15 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
                   </div>
                 );
               })}
+              <div className="savebar">
+                <span className="muted" style={{ fontSize: 14 }}>
+                  {hasProblem ? "Fix the times marked in red before saving." : unsaved ? "You have changes that are not saved yet." : "All changes are saved."}
+                </span>
+                <div className="inline">
+                  <button className="btn ghost" disabled={busy || !unsaved} onClick={discardChanges}>Discard</button>
+                  <button className="btn" disabled={busy || !unsaved || hasProblem} onClick={saveOpeningTimes}>Save changes</button>
+                </div>
+              </div>
             </section>
           </div>
         </div>

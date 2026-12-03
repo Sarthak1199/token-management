@@ -36,13 +36,14 @@ export type PublicStatus = {
   bookingOpensAt: number | null;
   bookingStopsAt: number | null;
   nextBookingAt: number | null;
+  /** When the clinic next opens (later today or the next working day). */
+  nextOpensAt: number | null;
   /** Approximate wait for a new token. */
   newWaitMin: number | null;
   newEtaAtMs: number | null;
   leadOpenMin: number;
   leadStopMin: number;
   timings: { day: number; rows: TimingRow[] }[];
-  placeholderHours: boolean;
   my: MyToken | null;
 };
 
@@ -50,7 +51,6 @@ export async function buildPublicStatus(
   repo: Repository,
   now: number,
   myTokenId: string | null,
-  opts: { placeholderHours: boolean },
 ): Promise<PublicStatus> {
   const { result, settings, slots, session, queue } = await resolveNow(repo, now);
 
@@ -115,12 +115,12 @@ export async function buildPublicStatus(
     bookingOpensAt: result.window?.opensAt ?? null,
     bookingStopsAt: result.window?.stopsAt ?? null,
     nextBookingAt: result.nextBookingAt,
+    nextOpensAt: result.nextOpensAt,
     newWaitMin,
     newEtaAtMs,
     leadOpenMin: settings.bookingOpenLeadMin,
     leadStopMin: settings.bookingStopLeadMin,
     timings,
-    placeholderHours: opts.placeholderHours,
     my,
   };
 }
