@@ -4,23 +4,21 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import DateRangePicker from "./DateRangePicker";
 import Pager, { PAGE_SIZE } from "./Pager";
-import { summarizePatients, summarizeVisits, minutesBetween } from "@/lib/analytics";
+import { summarizeVisits, minutesBetween } from "@/lib/analytics";
 import { toCsv } from "@/lib/csv";
-import { VISIT_TYPES } from "@/lib/domain/types";
 import type { PatientRow, RecordsResult, VisitRow } from "@/lib/server/records";
 import { formatClock, istParts } from "@/lib/time";
 
 type View = "visits" | "patients";
 type Range = "today" | "7d" | "30d" | "custom";
 
-const STATUS_LABEL: Record<string, string> = { waiting: "Waiting", serving: "In consultation", done: "Consulted", skipped: "Skipped" };
+const STATUS_LABEL: Record<string, string> = { waiting: "In queue", serving: "In queue", done: "Consulted", skipped: "Skipped" };
+const STATUS_FILTER = [["queue", "In queue"], ["done", "Consulted"], ["skipped", "Skipped"]] as const;
 const shortDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const hourLabel = (h: number) => `${((h + 11) % 12) + 1} ${h < 12 ? "AM" : "PM"}`;
-const split = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ") || "—";
 
 export default function DatabaseTab({ today, refreshKey }: { today: string; refreshKey: number }) {
   const router = useRouter();
-  const [view, setView] = useState<View>("visits");
+  const [view, setView] = useState<View>("patients");
   const [range, setRange] = useState<Range>("today");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -29,7 +27,6 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
-  const [type, setType] = useState("all");
   const [page, setPage] = useState(1);
 
   useEffect(() => {
@@ -59,7 +56,7 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
     };
   }, [view, range, from, to, refreshKey, router]);
 
-  useEffect(() => setPage(1), [view, range, from, to, search, status, type]);
+  useEffect(() => setPage(1), [view, range, from, to, search, status]);
 
   const isVisits = data?.view === "visits" && view === "visits";
   const isPatients = data?.view === "patients" && view === "patients";
@@ -68,16 +65,15 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
   const visits = useMemo(() => {
     if (!isVisits) return [];
     return (data!.rows as VisitRow[]).filter(
-      (r) => (status === "all" || r.status === status) && (type === "all" || r.visitType === type) && (!q || `${r.name} ${r.phone} ${r.patientCode} ${r.tokenNo}`.toLowerCase().includes(q)),
+      (r) => (status === "all" || (status === "queue" ? r.status === "waiting" || r.status === "serving" : r.status === status)) && (!q || `${r.name} ${r.phone} ${r.patientCode} ${r.tokenNo}`.toLowerCase().includes(q)),
     );
-  }, [data, isVisits, q, status, type]);
+  }, [data, isVisits, q, status]);
   const patients = useMemo(() => {
     if (!isPatients) return [];
     return (data!.rows as PatientRow[]).filter((r) => !q || `${r.name} ${r.phone} ${r.patientCode}`.toLowerCase().includes(q));
   }, [data, isPatients, q]);
 
   const vs = useMemo(() => summarizeVisits(visits), [visits]);
-  const ps = useMemo(() => summarizePatients(patients), [patients]);
   const maxDay = Math.max(1, ...vs.perDay.map((d) => d.count));
   const filtered = isVisits ? visits : patients;
 
@@ -86,8 +82,8 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
     const clock = (ms: number | null) => (ms === null ? "" : formatClock(ms));
     const csv = isVisits
       ? toCsv(
-          ["Date", "Token", "Patient", "Phone", "Patient ID", "Age", "Gender", "Visit type", "Status", "New or returning", "Booked at", "Called at", "Finished at", "Waited (min)", "Consultation (min)", "Marketing consent"],
-          visits.map((r) => [r.visitDate, r.tokenNo, r.name, r.phone, r.patientCode, r.age, r.gender, r.visitType, STATUS_LABEL[r.status], r.returning ? "Returning" : "New", clock(r.issuedAt), clock(r.calledAt), clock(r.completedAt), minutesBetween(r.issuedAt, r.calledAt), r.status === "done" ? minutesBetween(r.calledAt, r.completedAt) : null, r.marketingConsent ? "Yes" : "No"]),
+          ["Date", "Token", "Patient", "Phone", "Patient ID", "Age", "Gender", "Visit type", "Status", "New or returning", "Booked at", "Called at", "Waited (min)", "Marketing consent"],
+          visits.map((r) => [r.visitDate, r.tokenNo, r.name, r.phone, r.patientCode, r.age, r.gender, r.visitType, STATUS_LABEL[r.status], r.returning ? "Returning" : "New", clock(r.issuedAt), clock(r.calledAt), minutesBetween(r.issuedAt, r.calledAt), r.marketingConsent ? "Yes" : "No"]),
         )
       : toCsv(
           ["Patient", "Phone", "Patient ID", "Age", "Gender", "Registered on", "Visits", "Last visit", "Marketing consent"],
@@ -106,7 +102,6 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
   return (
     <section className="card" aria-labelledby="db-h">
       <h2 id="db-h">Database</h2>
-      <p className="muted" style={{ margin: "4px 0 0" }}>A read-only view of everything stored for the clinic. Nothing here can be changed.</p>
 
       <div className="histbar">
         <div className="seg" role="tablist" aria-label="What to show">
@@ -121,18 +116,12 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
           <option value="custom">Pick dates</option>
         </select>
         {range === "custom" && <DateRangePicker from={from} to={to} max={today} onChange={(a, b) => { setFrom(a); setTo(b); }} />}
-      </div>
-      <div className="histbar" style={{ marginTop: 0 }}>
         <input type="search" className="dbsearch" placeholder="Search name, phone or patient ID" aria-label="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
         {view === "visits" && (
           <>
             <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="all">All statuses</option>
-              {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-            <select aria-label="Visit type" value={type} onChange={(e) => setType(e.target.value)}>
-              <option value="all">All visit types</option>
-              {VISIT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              {STATUS_FILTER.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </>
         )}
@@ -144,17 +133,6 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
 
       {isVisits && (
         <>
-          <div className="sumstrip dbstrip" aria-label="Summary of these visits">
-            <div><span>Visits</span><b>{vs.total}</b></div>
-            <div><span>Consulted</span><b>{vs.consulted}</b></div>
-            <div><span>Skipped</span><b>{vs.skipped}</b></div>
-            <div><span>In queue now</span><b>{vs.inQueue}</b></div>
-            <div><span>Different patients</span><b>{vs.patients}</b></div>
-            <div><span>New / returning</span><b>{vs.newPatients} / {vs.returningPatients}</b></div>
-            <div><span>Avg wait</span><b>{vs.avgWaitMin === null ? "—" : `${vs.avgWaitMin} min`}</b></div>
-            <div><span>Avg consultation</span><b>{vs.avgConsultMin === null ? "—" : `${vs.avgConsultMin} min`}</b></div>
-          </div>
-          <p className="muted dbsplit">By visit type: {split(vs.byVisitType)}<br />By gender: {split(vs.byGender)}{vs.busiestHour && <><br />Busiest booking hour: {hourLabel(vs.busiestHour.hour)} ({vs.busiestHour.count} tokens)</>}</p>
           {vs.perDay.length > 1 && (
             <div className="bars" role="img" aria-label={`Visits per day: ${vs.perDay.map((d) => `${d.date} ${d.count}`).join(", ")}`}>
               {vs.perDay.map((d) => (
@@ -167,9 +145,9 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
           )}
           <div className="scroll">
             <table className="tbl">
-              <thead><tr><th>Date</th><th>Token</th><th>Patient</th><th>Patient ID</th><th>Visit</th><th>Status</th><th>Booked</th><th>Called</th><th>Finished</th><th>Patient</th></tr></thead>
+              <thead><tr><th>Date</th><th>Token</th><th>Patient</th><th>Patient ID</th><th>Visit</th><th>Status</th><th>Booked</th><th>Called</th><th>Patient</th></tr></thead>
               <tbody>
-                {!filtered.length && <tr><td colSpan={10} className="muted">No visits match.</td></tr>}
+                {!filtered.length && <tr><td colSpan={9} className="muted">No visits match.</td></tr>}
                 {(page0 as VisitRow[]).map((r) => (
                   <tr key={r.tokenId}>
                     <td className="num">{shortDate(r.visitDate)}</td>
@@ -177,10 +155,9 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
                     <td>{r.name}<div className="muted num" style={{ fontSize: 13 }}>{r.phone}{(r.age !== null || r.gender) && <> · {[r.age !== null ? `${r.age} yrs` : null, r.gender].filter(Boolean).join(", ")}</>}</div></td>
                     <td className="num">{r.patientCode}</td>
                     <td>{r.visitType}</td>
-                    <td>{r.status === "done" ? <span className="tag good">Consulted</span> : r.status === "skipped" ? <span className="tag bad">Skipped</span> : <span className="tag">{STATUS_LABEL[r.status]}</span>}</td>
+                    <td>{r.status === "done" ? <span className="tag good">Consulted</span> : r.status === "skipped" ? <span className="tag bad">Skipped</span> : <span className="tag">In queue</span>}</td>
                     <td className="num">{formatClock(r.issuedAt)}</td>
                     <td className="num">{r.calledAt ? formatClock(r.calledAt) : "—"}</td>
-                    <td className="num">{r.completedAt ? formatClock(r.completedAt) : "—"}</td>
                     <td>{r.returning ? "Returning" : "New"}</td>
                   </tr>
                 ))}
@@ -192,14 +169,6 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
 
       {isPatients && (
         <>
-          <div className="sumstrip dbstrip" aria-label="Summary of these patients">
-            <div><span>Patients registered</span><b>{ps.total}</b></div>
-            <div><span>Came 2+ times</span><b>{ps.returning}</b></div>
-            <div><span>Never visited</span><b>{ps.neverVisited}</b></div>
-            <div><span>Marketing consent</span><b>{ps.withMarketingConsent}</b></div>
-            <div><span>Average age</span><b>{ps.avgAge ?? "—"}</b></div>
-          </div>
-          <p className="muted dbsplit">By gender: {split(ps.byGender)}</p>
           <div className="scroll">
             <table className="tbl">
               <thead><tr><th>Patient</th><th>Patient ID</th><th>Registered</th><th>Visits</th><th>Last visit</th><th>Marketing consent</th></tr></thead>

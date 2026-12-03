@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { summarizePatients, summarizeVisits } from "@/lib/analytics";
+import { summarizeVisits } from "@/lib/analytics";
 import { csvCell, toCsv } from "@/lib/csv";
-import type { PatientRow, VisitRow } from "@/lib/server/records";
+import type { VisitRow } from "@/lib/server/records";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-12-02T11:00:00+05:30");
@@ -29,15 +29,6 @@ describe("summarizeVisits", () => {
 
   it("is empty-safe", () => {
     expect(summarizeVisits([])).toMatchObject({ total: 0, avgWaitMin: null, avgConsultMin: null, busiestHour: null, perDay: [] });
-  });
-});
-
-describe("summarizePatients", () => {
-  const p = (o: Partial<PatientRow>): PatientRow => ({ patientId: "x", patientCode: "LG-1", name: "A B", phone: "", age: 40, gender: "Male", registeredAt: T0, marketingConsent: false, visits: 1, lastVisitDate: null, ...o });
-  it("summarises", () => {
-    const s = summarizePatients([p({ visits: 0 }), p({ visits: 3, marketingConsent: true, age: 20, gender: null }), p({ age: null })]);
-    expect(s).toMatchObject({ total: 3, withMarketingConsent: 1, returning: 1, neverVisited: 1, avgAge: 30 });
-    expect(s.byGender).toEqual({ Male: 2, "Not given": 1 });
   });
 });
 

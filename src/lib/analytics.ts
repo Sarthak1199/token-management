@@ -1,4 +1,4 @@
-import type { PatientRow, VisitRow } from "./server/records";
+import type { VisitRow } from "./server/records";
 import { istParts, MS } from "./time";
 
 /** Whole minutes from `a` to `b`, or null if either is missing or they are the wrong way round. */
@@ -49,27 +49,5 @@ export function summarizeVisits(rows: VisitRow[]): VisitSummary {
     byGender: count(rows.map((r) => r.gender ?? "Not given")),
     perDay: Object.entries(days).sort(([a], [b]) => a.localeCompare(b)).map(([date, n]) => ({ date, count: n })),
     busiestHour: busiest ? { hour: Number(busiest[0]), count: busiest[1] } : null,
-  };
-}
-
-export type PatientSummary = {
-  total: number;
-  withMarketingConsent: number;
-  /** Came for two or more visits. */
-  returning: number;
-  /** Registered but never took a token. */
-  neverVisited: number;
-  avgAge: number | null;
-  byGender: Record<string, number>;
-};
-
-export function summarizePatients(rows: PatientRow[]): PatientSummary {
-  return {
-    total: rows.length,
-    withMarketingConsent: rows.filter((r) => r.marketingConsent).length,
-    returning: rows.filter((r) => r.visits >= 2).length,
-    neverVisited: rows.filter((r) => r.visits === 0).length,
-    avgAge: mean(rows.map((r) => r.age).filter((a): a is number => a !== null)),
-    byGender: count(rows.map((r) => r.gender ?? "Not given")),
   };
 }

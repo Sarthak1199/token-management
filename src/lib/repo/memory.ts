@@ -114,7 +114,7 @@ export class MemoryRepository implements Repository {
   private seedHistory(now: number) {
     if (this.historySeeded || !this.seedSample) return;
     this.historySeeded = true;
-    const pool = SAMPLE_NAMES.map(([name, age, gender], i) => this.addPatient(name, `+91700001${String(100 + i).slice(1)}00`.slice(0, 13), age, gender, now));
+    const pool = SAMPLE_NAMES.map(([name, age, gender], i) => this.addPatient(name, `+91700001${String(100 + i).slice(1)}00`.slice(0, 13), age, gender, now - (i * 3 + 2) * 86_400_000));
     const today = istParts(now).date;
     for (let back = 1; back <= 35; back++) {
       const date = addDays(today, -back);
