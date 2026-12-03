@@ -11,6 +11,7 @@
     "migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
     "next": "^16.4.6",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
