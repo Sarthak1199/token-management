@@ -134,9 +134,9 @@ export default function DatabaseTab({ today, refreshKey }: { today: string; refr
       {isVisits && (
         <>
           {vs.perDay.length > 1 && (
-            <div className="bars" role="img" aria-label={`Visits per day: ${vs.perDay.map((d) => `${d.date} ${d.count}`).join(", ")}`}>
+            <div className="dbbars" role="img" aria-label={`Visits per day: ${vs.perDay.map((d) => `${d.date} ${d.count}`).join(", ")}`}>
               {vs.perDay.map((d) => (
-                <div key={d.date} className="bar" title={`${shortDate(d.date)}: ${d.count}`}>
+                <div key={d.date} className="dbbar" title={`${shortDate(d.date)}: ${d.count}`}>
                   <i style={{ height: `${Math.max(4, (d.count / maxDay) * 100)}%` }} />
                   <span>{d.date.slice(8)}</span>
                 </div>

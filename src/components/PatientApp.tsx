@@ -12,6 +12,19 @@ import TokenCard from "./TokenCard";
 import { whenLabel } from "./format";
 
 const REF_KEY = "lg_ref";
+/** Loud, like the "Please note" box: people must not miss that the doctor is not taking patients. */
+function PausedNotice() {
+  return (
+    <div className="notice big" role="alert">
+      <span className="notice-icon" aria-hidden>!</span>
+      <div>
+        <p><b>{PAUSED_HEAD}</b></p>
+        <p style={{ marginTop: 6 }}>{PAUSED_BODY}</p>
+      </div>
+    </div>
+  );
+}
+
 const PAUSED_HEAD = "The doctor is not seeing more patients currently.";
 const PAUSED_BODY = (
   <>Please reach out to the reception or call <a href="tel:+919811728073">9811728073</a> for more details.</>
@@ -133,9 +146,9 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
       <section className="card hero" aria-label="Clinic status">
         <div className="hero-top"><span className={`pill ${pill.cls}`} role="status">{pill.text}</span></div>
         <div className="hero-body">
-          <h2 className="disp" style={{ fontSize: 30, marginBottom: 6 }}>{heading}</h2>
+          {off ? <PausedNotice /> : <h2 className="disp" style={{ fontSize: 30, marginBottom: 6 }}>{heading}</h2>}
           <p className="muted" style={{ margin: 0 }}>
-            {off ? PAUSED_BODY : beforeWindow
+            {off ? null : beforeWindow
               ? `The clinic opens ${nextOpen}. You can book your token from home once bookings open.`
               : closedToday && nextOpen ? `The clinic opens ${nextOpen}.${nextBook ? ` Tokens open ${nextBook}.` : ""}` : ""}
           </p>
@@ -149,7 +162,7 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
         <div className="hero-top"><span className={`pill ${pill.cls}`} role="status">{pill.text}</span><span className="muted num">{clockText}</span></div>
         <div className="board single"><div><div className="now-label">Now serving</div><div className="bignum">#{s.nowServing}</div></div></div>
         <div className="closedmsg">
-          {off ? <><b>{PAUSED_HEAD}</b> {PAUSED_BODY}</> : <><b>Tokens for this session are closed.</b>{nextOpen ? ` The clinic opens again ${nextOpen}${nextBook ? `, and tokens open ${nextBook}` : ""}.` : ""}</>}
+          {off ? <PausedNotice /> : <><b>Tokens for this session are closed.</b>{nextOpen ? ` The clinic opens again ${nextOpen}${nextBook ? `, and tokens open ${nextBook}` : ""}.` : ""}</>}
         </div>
       </section>
     );
@@ -220,14 +233,15 @@ export default function PatientApp({ initial }: { initial: PublicStatus }) {
         <div className="wrap">
           <div className="narrow">
             {offline && <p role="alert" className="note warn">Connection lost. Trying again…</p>}
+            <h2 className="qtitle disp">Today&apos;s queue</h2>
             {hero}
             {m && !dayShut && <TokenCard status={s} onChange={apply} onClose={() => setDismissed(s.my!.ref)} />}
             {showAction && <div id="get-token"><BookingCard status={s} onBooked={(x, welcome) => apply(x, { booked: true, welcome })} /></div>}
             {!m && !dayShut && !accepting && s.nowServing === null && (
               <section className="card">
-                <h2>{s.state === "paused" ? PAUSED_HEAD : "Tokens are closed for this session"}</h2>
+                {s.state === "paused" ? <PausedNotice /> : <h2>Tokens are closed for this session</h2>}
                 <p style={{ margin: "6px 0 0" }} className="muted">
-                  {s.state === "paused" ? PAUSED_BODY : `Please do not travel to the clinic for a token now.${nextBook ? ` Tokens open ${nextBook}.` : ""}${nextOpen ? ` The clinic opens ${nextOpen}.` : ""}`}
+                  {s.state === "paused" ? null : `Please do not travel to the clinic for a token now.${nextBook ? ` Tokens open ${nextBook}.` : ""}${nextOpen ? ` The clinic opens ${nextOpen}.` : ""}`}
                 </p>
               </section>
             )}

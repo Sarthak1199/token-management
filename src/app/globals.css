@@ -271,8 +271,12 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 .dbstrip { margin-top: 4px; }
 @media (min-width: 760px) { .dbstrip { grid-template-columns: repeat(4, 1fr); } }
 .dbsplit { font-size: 14px; margin: 10px 0 12px; line-height: 1.6; }
-.bars { display: flex; align-items: flex-end; gap: 4px; height: 110px; margin: 0 0 14px; padding: 8px 0 0; overflow-x: auto; }
-.bar { flex: 1 0 14px; max-width: 40px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
-.bar i { display: block; width: 100%; background: var(--brand, #333); border-radius: 4px 4px 0 0; opacity: .85; }
-.bar span { font-size: 11px; color: var(--muted); }
+.dbbars { display: flex; align-items: flex-end; gap: 4px; height: 110px; margin: 0 0 14px; padding: 8px 0 0; overflow-x: auto; }
+.dbbar { flex: 1 0 14px; max-width: 40px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.dbbar i { display: block; width: 100%; background: var(--brand, #333); border-radius: 4px 4px 0 0; opacity: .85; }
+.dbbar span { font-size: 11px; color: var(--muted); }
 .grid[hidden] { display: none; }
+
+.notice.big { font-size: 18px; padding: 18px 18px; margin: 0 0 4px; }
+.notice.big .notice-icon { width: 34px; height: 34px; font-size: 22px; }
+.qtitle { font-size: 22px; margin: 4px 0 10px; }

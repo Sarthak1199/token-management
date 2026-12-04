@@ -32,8 +32,8 @@ function Disclaimer() {
       <span className="notice-icon" aria-hidden>!</span>
       <div>
         <span className="notice-title">Please note</span>
-        <p>All tokens and numbers are for <b>that day only</b> and cannot be pre-reserved for following days.</p>
-        <p>Please visit the clinic <b>15 minutes before</b> your token&apos;s estimated time.</p>
+        <p>Tokens are for <b>that day only</b>.</p>
+        <p>Please arrive <b>15 minutes early</b>.</p>
       </div>
     </div>
   );
@@ -108,8 +108,8 @@ export default function BookingCard({ status, onBooked }: { status: PublicStatus
           {preopen && status.opensAt ? `Bookings are open. The clinic opens at ${formatClock(status.opensAt)}, so please plan to arrive around then.` : "You can take your token from anywhere."}
           {status.bookingStopsAt ? <> Bookings stop at <b>{formatClock(status.bookingStopsAt)}</b> today.</> : null}
         </p>
+        <button className="btn" style={{ marginBottom: 16 }} onClick={() => setStep("phone")}>Get my token</button>
         <Disclaimer />
-        <button className="btn" onClick={() => setStep("phone")}>Get my token</button>
       </section>
     );
   }
