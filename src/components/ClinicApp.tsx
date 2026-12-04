@@ -325,7 +325,7 @@ export default function ClinicApp({ initial }: { initial: StaffState }) {
 
             {/* 4. Queue */}
             <section className="card">
-              <h2>Queue</h2>
+              <h2>Today's Queue</h2>
               <p className="muted" style={{ margin: "4px 0 12px" }}>Patients waiting for consultation, in the order of token number.</p>
               <div className="scroll">
                 <table className="tbl">
