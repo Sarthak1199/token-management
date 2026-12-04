@@ -24,7 +24,7 @@ Project, Settings, Environment Variables (Production). Make secrets with `openss
 | `STAFF_SESSION_SECRET` | a different random, 16+ characters |
 | `STAFF_USERNAME` | the reception login ID |
 | `STAFF_PASSWORD` | 10+ characters. Changing it later logs everyone out. |
-| `NEXT_PUBLIC_SITE_URL` | the customer link, for example `https://token-management-eight.vercel.app` (this is what the QR opens) |
+| `NEXT_PUBLIC_SITE_URL` | the customer link, for example `https://dr-lipy-clinic.vercel.app` (this is what the QR opens) |
 
 The region is set to Mumbai in `vercel.json` so the app sits next to the database.
 
